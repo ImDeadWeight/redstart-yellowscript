@@ -16,6 +16,28 @@ itself, signs in with your Redstart account, and gives the model tools to
 read, search, edit and run your project, with every change reviewed and
 undoable.
 
+<p align="center">
+  <img src="docs/screenshots/tour.gif" alt="A tour of Yellowscript: signing in to a Nest, the agent reading and planning, a write shown as a diff to apply or reject, a question for the user, the finished task with its tests and a Revert button, and the settings page" width="620" />
+</p>
+
+<details>
+<summary>The screens, full size</summary>
+
+| | |
+|---|---|
+| ![Sign-in: Yellowscript found a Nest on the network and asks for a Redstart username and password](docs/screenshots/01-login.png) | ![The agent at work: it has read quote.ts and its tests, explained its approach, and keeps a four-step plan above the composer](docs/screenshots/02-working.png) |
+| **Sign in.** It finds the Nest on its own. | **Work.** It reads before it writes, and keeps a plan. |
+| ![A write waiting for approval: the diff to src/lib/quote.ts, with Apply, Always allow writes and Reject](docs/screenshots/03-approval.png) | ![A question card: which quotes the minimum should apply to, with three choices and a box for something else](docs/screenshots/04-question.png) |
+| **Review.** Every write is a diff you apply or reject. | **Ask.** A decision that is yours comes back to you. |
+| ![The finished task: npm test passing, the answer, and a summary of the two files changed with Revert this task](docs/screenshots/05-done.png) | ![The settings page: connection, agent and command settings, each with what it does](docs/screenshots/06-settings.png) |
+| **Finish.** Tests run, and the whole task can be reverted. | **Settings.** For you, or for this workspace. |
+
+</details>
+
+The screens are the real chat panel, drawn by
+[`scripts/screenshots/`](scripts/screenshots/shoot.mjs) with a scripted
+conversation in the sample workspace.
+
 **Why not point a generic client at the Nest?** Nest speaks the
 OpenAI-compatible API, and that works. Yellowscript is for what that path
 cannot do:

@@ -65,6 +65,14 @@ export interface CommandContext {
   localBin(name: string): boolean
   /** A secrets file (protected-paths.ts) lies under this directory. */
   hasSecretsUnder(dir: string): boolean
+  /** `p` with symlinks and junctions resolved (on its deepest existing
+   *  ancestor, so a path that does not exist yet still resolves). A link
+   *  inside the workspace can lead out of it; paths are judged by this. */
+  realPath(p: string): string
+  /** A link under this directory that leads outside `roots` and `readRoots`,
+   *  as a path relative to `dir`; null when there is none. A recursive search
+   *  that follows links (rg -L, grep -R, findstr /s) would read through it. */
+  linkOutUnder(dir: string): string | null
   /** The same context in another folder: what a chain's `cd` moves to.
    *  Absent: a chain that changes folder asks. */
   at?(cwd: string): CommandContext
@@ -148,13 +156,21 @@ function pathProblem(word: string, kind: PathKind, ctx: CommandContext, recursiv
   const absolute = path.resolve(ctx.cwd, glob ? path.dirname(word) : word)
   const allowed = [...ctx.roots, ...ctx.readRoots]
   if (!inside(allowed, absolute)) return `"${word}" is outside the workspace`
-  const rel = workspaceRelative(allowed, absolute) ?? ''
-  if (rel.split('/').includes('.git')) return `"${word}" is inside .git`
-  if (rel === '.yellowscript/shadow' || rel.startsWith('.yellowscript/shadow/')) return `"${word}" is the checkpoint repository`
+  // A link inside the workspace can lead out of it (workspace-path.ts's threat
+  // model): judge where the path really is, as the file tools do.
+  const real = ctx.realPath(absolute)
+  const realAllowed = allowed.map((root) => ctx.realPath(root))
+  if (!inside(realAllowed, real)) return `"${word}" leads outside the workspace through a link`
+  for (const rel of [workspaceRelative(allowed, absolute) ?? '', workspaceRelative(realAllowed, real) ?? '']) {
+    if (rel.split('/').includes('.git')) return `"${word}" is inside .git`
+    if (rel === '.yellowscript/shadow' || rel.startsWith('.yellowscript/shadow/')) return `"${word}" is the checkpoint repository`
+  }
   if (kind === 'content') {
-    if (!glob && secretReason(absolute)) return `"${word}" may hold secrets`
+    if (!glob && (secretReason(absolute) || secretReason(real))) return `"${word}" may hold secrets`
     if (glob && globCouldMatchSecret(path.basename(word))) return `"${word}" could match a file that holds secrets`
-    if (recursive && ctx.hasSecretsUnder(absolute)) return `a file that may hold secrets is under "${word}"`
+    if (recursive && ctx.hasSecretsUnder(real)) return `a file that may hold secrets is under "${word}"`
+    const link = recursive ? ctx.linkOutUnder(real) : null
+    if (link !== null) return `"${word}" holds a link that leads outside the workspace (${link})`
   }
   return null
 }
@@ -596,6 +612,8 @@ function cdStep(part: string, ctx: CommandContext): { to: string } | CommandTier
   if (args.length > 1) return c('cd is given more than one folder')
   const to = path.resolve(ctx.cwd, args[0]!)
   if (!inside(ctx.roots, to)) return c(`cd ${args[0]} leaves the workspace`)
+  // Through a link, the rest of the chain would run in another project.
+  if (!inside(ctx.roots.map((root) => ctx.realPath(root)), ctx.realPath(to))) return c(`cd ${args[0]} leaves the workspace through a link`)
   // cmd.exe's cd changes another drive's folder without moving there.
   if (ctx.platform === 'win32' && !switchesDrive && path.parse(to).root.toLowerCase() !== path.parse(ctx.cwd).root.toLowerCase()) {
     return c('cd to another drive without /d does not move there')

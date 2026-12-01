@@ -79,9 +79,10 @@ function comparable(p: string): string {
  * file must fail as "not found", not as "escape", and Phase 3's write tools
  * address files before creating them. Every escape still has to travel through
  * some directory that *does* exist, so realpath-ing the existing portion is
- * enough to expose a planted link.
+ * enough to expose a planted link. Also used by the command gate
+ * (command-context.ts), so a command's paths are judged the same way.
  */
-function realpathDeepestExisting(p: string): string {
+export function realpathDeepestExisting(p: string): string {
   let current = p
   const tail: string[] = []
   while (!fs.existsSync(current)) {

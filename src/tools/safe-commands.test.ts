@@ -22,6 +22,8 @@ function ctx(over: Partial<CommandContext> = {}): CommandContext {
     scriptsChangedThisRun: () => false,
     localBin: (name) => ['tsc', 'vitest', 'eslint', 'prettier', 'jest', 'playwright'].includes(name),
     hasSecretsUnder: () => false,
+    realPath: (p) => p,
+    linkOutUnder: () => null,
     ...over,
   }
 }
@@ -184,6 +186,71 @@ describe('reading outside the workspace', () => {
     assert.equal(tier(`cat ${path.join(sibling, 'README.md')}`, { readRoots: [sibling] }), 'A')
     assert.equal(tier(`cat ${path.join(sibling, 'README.md')}`), 'C')
     assert.equal(tier(`cat ${path.join(sibling, '.env')}`, { readRoots: [sibling] }), 'C', 'secrets still ask there')
+  })
+})
+
+describe('links that lead out of the workspace', () => {
+  // `link` in the workspace is a junction to the sibling folder; `inlink`
+  // is one to another workspace folder; `key` is a file link to an id_rsa.
+  const linked = path.join(root, 'link')
+  const realPath = (p: string): string => {
+    const rel = path.relative(root, p)
+    const [first, ...rest] = rel.split(/[\\/]/)
+    if (first === 'link') return path.join(sibling, ...rest)
+    if (first === 'inlink') return path.join(root, 'src', ...rest)
+    if (first === 'key') return path.join(sibling, '.ssh', 'id_rsa')
+    return p
+  }
+  const through = { realPath }
+  const reason = (line: string, over: Partial<CommandContext> = {}) => {
+    const t = classifyCommand(line, ctx({ ...through, ...over }))
+    return t.tier === 'C' ? t.reason : t.tier
+  }
+
+  test('reading through a link that leads out asks, as the real path would', () => {
+    for (const line of ['cat link/notes.txt', 'head link/notes.txt', 'grep x link/notes.txt', 'rg x link', 'ls link', 'find link']) {
+      assert.match(reason(line), /leads outside the workspace through a link/, line)
+    }
+    assert.equal(tier(`cat ${path.join(sibling, 'notes.txt')}`, through), 'C')
+  })
+
+  test('a link that stays inside the workspace is fine', () => {
+    assert.equal(reason('cat inlink/a.js'), 'A')
+    assert.equal(reason('ls inlink'), 'A')
+  })
+
+  test('a link out to a folder the person allowed reading is fine', () => {
+    assert.equal(reason('cat link/notes.txt', { readRoots: [sibling] }), 'A')
+  })
+
+  test('a link with an innocent name to a secrets file asks', () => {
+    assert.match(reason('cat key', { readRoots: [sibling] }), /may hold secrets/)
+  })
+
+  test('the link path is judged after resolving, and the roots are resolved too', () => {
+    // The workspace itself reached through a link (a subst drive, a symlinked
+    // home): its files are inside, by their real path.
+    const aliased = { realPath: (p: string) => p.replace(root, path.join(os.tmpdir(), 'real-ws')) }
+    assert.equal(reason('cat src/a.js', aliased), 'A')
+  })
+
+  test('a recursive search asks when a link inside its tree leads out', () => {
+    const over = { linkOutUnder: (dir: string) => (dir === root ? 'vendor/shared' : null) }
+    for (const line of ['rg x', 'rg -L x', 'grep -R x .', 'findstr /s x *.ts']) {
+      const r = classifyCommand(line, ctx({ ...over, platform: line.startsWith('findstr') ? 'win32' : 'linux' }))
+      assert.equal(r.tier, 'C', line)
+      assert.match(r.tier === 'C' ? r.reason : '', /holds a link that leads outside the workspace \(vendor\/shared\)/, line)
+    }
+    // Not recursive: only the files named are read.
+    assert.equal(tier('grep x a.js', over), 'A')
+  })
+
+  test('cd through a link out of the workspace asks, so the rest cannot run in another project', () => {
+    const moving = (over: Partial<CommandContext> = {}): CommandContext => ({ ...ctx({ ...through, ...over }), at: (cwd) => moving({ ...over, cwd }) })
+    const t = classifyCommand('cd link && npm test', moving())
+    assert.equal(t.tier, 'C')
+    assert.match(t.tier === 'C' ? t.reason : '', /leaves the workspace through a link/)
+    assert.equal(classifyCommand('cd inlink && npm test', moving()).tier, 'B')
   })
 })
 

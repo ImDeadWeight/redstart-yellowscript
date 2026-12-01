@@ -242,7 +242,10 @@ projects to pass as `cwd`.
 
 Everything else asks: a pipe, `;`, `||`, a redirect, a variable
 (`$HOME`, `%USERPROFILE%`, `~`), a path outside the workspace, inside
-`.git`, or a secrets file, or a search of a folder that holds one. **Always
+`.git`, or a secrets file, or a search of a folder that holds one. Paths are
+judged where they really lead: a symlink or junction in the workspace that
+points out of it counts as outside, for a path, a `cd`, and a recursive
+search with such a link anywhere below it. **Always
 allow** is never offered for `git push`, `git reset --hard`, `git clean`,
 `git restore`, a recursive delete, or ending a process. A command's card and
 output-channel line name the rule that let it run. Credentials in URLs are
@@ -266,7 +269,9 @@ The choices are **Apply**, **Apply all in this task**, **Always allow edits**
 (per workspace; never offered for a deletion), and **Reject**. Stopping the
 run denies anything still waiting. The checkpoint is taken even when a write
 needs no prompt. Deleting `.yellowscript/shadow` only loses the ability to
-revert earlier writes; a new one is made on the next write.
+revert earlier writes; a new one is made on the next write. The shadow keeps
+each file's exact bytes, line endings included, whatever `core.autocrlf` or
+`.gitattributes` say.
 
 **Revert Last Write** restores the most recent checkpoint. **Revert Last
 Task** undoes every write of the last task, newest first, and removes the

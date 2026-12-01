@@ -37,6 +37,10 @@ class FakeGit implements GitBackend {
       }
       return ''
     }
+    if (cmd === 'config') {
+      this.config[rest[0]!] = rest[1]!
+      return ''
+    }
     if (cmd === 'add') {
       for (const rel of rest) {
         if (rel === '--') continue
@@ -60,6 +64,8 @@ class FakeGit implements GitBackend {
     throw new Error(`unexpected git ${cmd}`)
   }
 
+  /** `git config` the manager set on the shadow repo. */
+  config: Record<string, string> = {}
   private staging: Record<string, string> = {}
   /** The content the test "wrote" into the staged mirror before commit. */
   workspaceMirror: Record<string, string> = {}
@@ -87,6 +93,15 @@ describe('CheckpointManager', () => {
     const mgr = new CheckpointManager(git)
     await mgr.ensure()
     assert.ok(git.shadowRoot.length > 0)
+  })
+
+  it('makes the shadow store bytes as they are, whatever the person\'s git config', async () => {
+    const git = new FakeGit()
+    await new CheckpointManager(git).ensure()
+    assert.equal(git.config['core.autocrlf'], 'false')
+    const attributes = Object.entries(git.onDisk).find(([abs]) => /[\\/]\.git[\\/]info[\\/]attributes$/.test(abs))
+    assert.ok(attributes, 'writes .git/info/attributes')
+    assert.match(attributes[1], /^\* -text -filter -ident$/m)
   })
 
   it('checkpoints pre-write content and revert restores it', async () => {

@@ -20,14 +20,9 @@ import { PLAN_DIR, PLAN_FILE, formatPlanFile, hasOpenSteps, parsePlanFile } from
 import { fileBaseline, revertSteps } from '../chat/run-log.ts'
 import type { Checkpoint, StagedFile } from '../tools/checkpoint.ts'
 import type { ToolEffect } from '../tools/types.ts'
-import { checkpointForWorkspace, shadowKey } from '../ui/write-approval.ts'
+import { checkpointForWorkspace, revertCheckpoints, revertRun, shadowKey, type TaskCheckpoint } from '../tools/write-gate.ts'
 
-/** One checkpointed write of a task. */
-export interface TaskCheckpoint {
-  root: string
-  checkpoint: Checkpoint
-  files: readonly StagedFile[]
-}
+export type { TaskCheckpoint } from '../tools/write-gate.ts'
 
 export interface TasksDeps {
   log: Pick<vscode.LogOutputChannel, 'info' | 'warn' | 'error'>
@@ -174,9 +169,7 @@ export function createTasks(deps: TasksDeps): Tasks {
     if (choice !== 'Revert task') return
 
     try {
-      for (const entry of [...task.checkpoints].reverse()) {
-        await checkpointForWorkspace(entry.root).revert(entry.checkpoint, entry.files)
-      }
+      await revertCheckpoints(task.checkpoints)
       deps.log.info(`revert: undid ${task.checkpoints.length} write(s) of the last task (${files.length} file(s))`)
       task.checkpoints = []
       lastCheckpoint.clear()
@@ -226,12 +219,7 @@ export function createTasks(deps: TasksDeps): Tasks {
     )
     if (choice !== 'Revert task') return
     try {
-      for (const step of steps) {
-        await checkpointForWorkspace(step.root).revert(
-          { revision: step.revision, label: '' },
-          step.files.map((f) => ({ workspaceAbsolute: f.absolutePath, relativePath: shadowKey(f.absolutePath), content: '', wasAbsent: f.wasAbsent })),
-        )
-      }
+      await revertRun(run)
       deps.log.info(`revert: undid ${steps.length} write(s) of a task (${files.length} file(s))`)
       vscode.window.showInformationMessage(`Yellowscript: reverted the task (${files.length} file${files.length === 1 ? '' : 's'}).`)
     } catch (err) {

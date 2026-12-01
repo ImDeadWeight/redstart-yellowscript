@@ -180,6 +180,9 @@ The agent loop is redstart-project's `shared/agent-core`, vendored into
 `src/vendor/agent-core/` and never edited here: a change goes upstream first,
 then comes back with `npm run sync:agent-core`.
 
+**CI.** `npm run check` runs on every pull request and every push to
+`main` (`.github/workflows/ci.yml`).
+
 **Releasing.** A tag that matches `package.json`'s version, made on `main`,
 publishes a GitHub release with the `.vsix`
 (`.github/workflows/release.yml`):

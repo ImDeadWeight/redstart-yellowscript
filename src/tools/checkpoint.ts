@@ -114,6 +114,15 @@ export class CheckpointManager {
       // first commit gives every later revert a base to restore against.
       await this.git.run(['commit', '--allow-empty', '-m', 'yellowscript shadow init'], this.git.shadowRoot)
     }
+    // A checkpoint is the file's bytes, whatever the person's git config says.
+    // Git for Windows sets core.autocrlf=true system-wide, and with it `git add`
+    // turned CRLF into LF: a revert then rewrote every line of a CRLF file.
+    // Set on every start, so a shadow made before this is fixed too (its older
+    // checkpoints keep what they stored). The attributes file outranks every
+    // .gitattributes, and also turns off any filter (git-lfs) or ident.
+    await this.git.run(['config', 'core.autocrlf', 'false'], this.git.shadowRoot)
+    await this.git.run(['config', 'core.safecrlf', 'false'], this.git.shadowRoot)
+    await this.git.writeFile(path.join(this.git.shadowRoot, '.git', 'info', 'attributes'), '* -text -filter -ident\n')
     this.initialised = true
   }
 

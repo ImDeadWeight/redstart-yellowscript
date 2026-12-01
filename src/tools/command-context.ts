@@ -9,6 +9,7 @@ import * as path from 'node:path'
 
 import type { CommandContext } from './safe-commands.ts'
 import { secretReason, workspaceRelative } from './protected-paths.ts'
+import { realpathDeepestExisting } from './workspace-path.ts'
 
 /** Entries a secrets scan looks at before giving up and saying "maybe". */
 const SECRET_SCAN_LIMIT = 10_000
@@ -74,6 +75,42 @@ export function secretsUnder(dir: string, limit = SECRET_SCAN_LIMIT): boolean {
   return false
 }
 
+/**
+ * A bounded walk for a symlink or junction under `dir` whose target is
+ * outside `allowed` (already symlink-resolved). Its path relative to `dir`,
+ * or null. Links are not followed: one that stays inside is reached by its
+ * real path anyway. Too big to finish: it says so, and the line asks.
+ */
+export function linkOutUnder(dir: string, allowed: readonly string[], limit = SECRET_SCAN_LIMIT): string | null {
+  const stack = [dir]
+  let seen = 0
+  while (stack.length) {
+    const current = stack.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (++seen > limit) return `more than ${limit.toLocaleString('en-US')} entries, not all checked`
+      const full = path.join(current, entry.name)
+      if (entry.isSymbolicLink()) {
+        let target: string
+        try {
+          target = fs.realpathSync.native(full)
+        } catch {
+          continue // A dangling link reads nothing.
+        }
+        if (workspaceRelative(allowed, target) === null) return path.relative(dir, full).replace(/\\/g, '/')
+      } else if (entry.isDirectory() && entry.name !== '.git') {
+        stack.push(full)
+      }
+    }
+  }
+  return null
+}
+
 export function nodeCommandContext(options: NodeCommandContextOptions): CommandContext {
   const platform = options.platform ?? process.platform
   const env = options.env ?? process.env
@@ -108,6 +145,12 @@ export function nodeCommandContext(options: NodeCommandContextOptions): CommandC
       }
     },
     hasSecretsUnder: (dir) => secretsUnder(dir),
+    realPath: (p) => realpathDeepestExisting(path.resolve(p)),
+    linkOutUnder: (dir) =>
+      linkOutUnder(
+        dir,
+        [...options.roots, ...(options.readRoots ?? [])].map((root) => realpathDeepestExisting(path.resolve(root))),
+      ),
     at: (cwd) => nodeCommandContext({ ...options, cwd }),
   }
 }

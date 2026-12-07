@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { createToolRegistry } from './registry.ts'
-import { SHADOWED_NEST_TOOLS, mergeNestTools, type NestToolRef } from './registry.ts'
+import { mergeNestTools, type NestToolRef } from './registry.ts'
+import { JOB_META_KEY, YS_TOOL_JOBS } from './nest-routing.ts'
 
 const local = createToolRegistry({
   ripgrepPath: null,
@@ -99,21 +100,66 @@ describe('mergeNestTools', () => {
     assert.equal(seen, 'conv_1')
   })
 
-  it("leaves out Nest's File System tools: the workspace's own do those jobs, in the right place", () => {
-    const merged = mergeNestTools(local, [nestTool('read_text_file'), nestTool('write_file'), nestTool('search_files'), nestTool('web_search')])
-    assert.ok(!merged.names.includes('read_text_file') && !merged.names.includes('write_file') && !merged.names.includes('search_files'))
+  // Nest's file tools since unified files, with the job each declares on
+  // tools/list (Nest tools-definitions.mjs TOOL_JOBS).
+  const NEST_JOBS: Record<string, string> = {
+    read_file: 'file.read', list_files: 'file.list', search_files: 'file.search', write_file: 'file.write',
+    edit_file: 'file.edit', create_directory: 'file.mkdir', delete_file: 'file.delete', view_image: 'image.view',
+  }
+  const withJob = (name: string): NestToolRef => ({ ...nestTool(name), meta: { [JOB_META_KEY]: NEST_JOBS[name] } })
+
+  it("leaves out every Nest tool whose declared job a workspace tool does, by the job, not a table of names", () => {
+    const merged = mergeNestTools(local, [...Object.keys(NEST_JOBS).map(withJob), nestTool('web_search')])
+    for (const n of Object.keys(NEST_JOBS)) assert.ok(!merged.names.includes(n), `${n} reached the model`)
     assert.ok(merged.names.includes('web_search'), 'other Nest tools stay')
-    for (const local of Object.values(SHADOWED_NEST_TOOLS)) assert.match(local, /^ys_/)
+    assert.ok(merged.names.includes('ys_view_image'), 'the workspace now has its own image tool')
+    // A Nest tool with no job is never left out, whatever its name.
+    assert.ok(mergeNestTools(local, [nestTool('read_file')]).names.includes('read_file'), 'a name alone hid a tool')
   })
 
-  it('answers a call_tool that reaches a shadowed tool with the local one, without calling the Nest', async () => {
-    let called = 0
-    const merged = mergeNestTools(local, [nestTool('call_tool', async () => { called++; return 'ran' })])
-    const result = await merged.execute('call_tool', JSON.stringify({ name: 'read_text_file', arguments: { path: 'a.txt' } }), { workspaceRoots: [] })
-    assert.equal(result.isError, true)
-    assert.match(result.content, /read_text_file works on the Nest's own folders.*Use ys_read_file instead/)
-    assert.equal(called, 0)
-    const other = await merged.execute('call_tool', JSON.stringify({ name: 'web_search', arguments: {} }), { workspaceRoots: [] })
-    assert.equal(other.content, 'ran')
+  it('keeps a Nest tool whose job no workspace tool here does (one withheld)', () => {
+    const withoutImages = createToolRegistry({
+      ripgrepPath: null,
+      diagnostics: () => [],
+      editorState: () => ({ openFiles: [], activeFile: null, languageId: null, isDirty: false, cursor: null, selection: null }),
+      withhold: ['ys_view_image'],
+    })
+    const merged = mergeNestTools(withoutImages, [withJob('view_image'), withJob('read_file')])
+    assert.ok(merged.names.includes('view_image'), 'view_image hidden with no ys_ tool for its job')
+    assert.ok(!merged.names.includes('read_file'))
+  })
+
+  it("declares the jobs Nest's registry declares for Yellowscript, for tools that exist here", () => {
+    for (const [name, jobs] of Object.entries(YS_TOOL_JOBS)) {
+      assert.ok(local.names.includes(name) || local.hidden.some((t) => t.definition.name === name), `${name} is not a local tool`)
+      for (const job of jobs) assert.ok(Object.values(NEST_JOBS).includes(job), `${name} declares ${job}, a job Nest has no tool for`)
+    }
+  })
+
+  it('passes call_tool and search_tools through: Nest answers a hidden target itself, for this declared session', async () => {
+    let seen: unknown = null
+    const merged = mergeNestTools(local, [nestTool('call_tool', async (args) => { seen = args; return 'Not run: read_file is not available in this app.' })])
+    const result = await merged.execute('call_tool', JSON.stringify({ name: 'read_file', arguments: { path: 'a.txt' } }), { workspaceRoots: [] })
+    assert.deepEqual(seen, { name: 'read_file', arguments: { path: 'a.txt' } })
+    assert.match(result.content, /Not run: read_file/)
+  })
+
+  it("routes a nest: path through the merged Nest tool, even one left out of the model's view", async () => {
+    const calls: Array<{ name: string; args: unknown }> = []
+    const ref = (name: string): NestToolRef => ({
+      ...withJob(name),
+      execute: async () => 'unused',
+      call: async (args) => { calls.push({ name, args }); return { text: `${name} ok: project/b/notes.md`, isError: false } },
+    })
+    const merged = mergeNestTools(local, [ref('read_file'), ref('list_files')])
+    const read = await merged.execute('ys_read_file', JSON.stringify({ path: 'nest:project/b/notes.md' }), { workspaceRoots: [] })
+    assert.equal(read.isError, false)
+    assert.deepEqual(calls[0], { name: 'read_file', args: { path: 'project/b/notes.md' } })
+    assert.match(read.content, /^\(On the Redstart server\.\)/)
+    assert.match(read.content, /read_file ok: nest:project\/b\/notes\.md/, 'the path did not come back with the prefix')
+    // Without Nest, a nest: path says so, and never reads the workspace.
+    const alone = await local.execute('ys_read_file', JSON.stringify({ path: 'nest:project/b/notes.md' }), { workspaceRoots: [] })
+    assert.equal(alone.isError, true)
+    assert.match(alone.content, /not connected/)
   })
 })

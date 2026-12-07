@@ -33,6 +33,7 @@ import {
   type StreamTimings,
   type ToolCallDelta,
 } from './streaming.ts'
+import { CLIENT_APP_ID } from './mcp-host.ts'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -282,7 +283,10 @@ export class NestClient {
       response = await this.doFetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ ...request, stream: true }),
+        // redstart_client: which Redstart app this is, so Nest's placement
+        // rule (connector-contract §5) knows Yellowscript by declaration and
+        // not only by its ys_* tool names. Nest consumes it; it only narrows.
+        body: JSON.stringify({ ...request, redstart_client: CLIENT_APP_ID, stream: true }),
         ...(signal ? { signal } : {}),
       })
     } catch (err) {

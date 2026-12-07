@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { createToolRegistry } from './registry.ts'
-import { SHADOWED_NEST_TOOLS, mergeNestTools, type NestToolRef } from './registry.ts'
+import { SHADOWED_NEST_TOOLS, mergeNestTools, withoutShadowedResults, type NestToolRef } from './registry.ts'
 
 const local = createToolRegistry({
   ripgrepPath: null,
@@ -99,21 +99,59 @@ describe('mergeNestTools', () => {
     assert.equal(seen, 'conv_1')
   })
 
-  it("leaves out Nest's File System tools: the workspace's own do those jobs, in the right place", () => {
-    const merged = mergeNestTools(local, [nestTool('read_text_file'), nestTool('write_file'), nestTool('search_files'), nestTool('web_search')])
-    assert.ok(!merged.names.includes('read_text_file') && !merged.names.includes('write_file') && !merged.names.includes('search_files'))
+  it("leaves out Nest's file tools: the workspace's own do those jobs, in the right place", () => {
+    // Nest's file tools since unified files (2026-12-04), view_image aside.
+    const nestFiles = ['read_file', 'list_files', 'search_files', 'write_file', 'edit_file', 'create_directory', 'delete_file']
+    const merged = mergeNestTools(local, [...nestFiles, 'view_image', 'web_search'].map((n) => nestTool(n)))
+    for (const n of nestFiles) assert.ok(!merged.names.includes(n), `${n} reached the model`)
     assert.ok(merged.names.includes('web_search'), 'other Nest tools stay')
-    for (const local of Object.values(SHADOWED_NEST_TOOLS)) assert.match(local, /^ys_/)
+    assert.ok(merged.names.includes('view_image'), 'view_image has no ys_ tool yet, so it stays')
+    assert.deepEqual(Object.keys(SHADOWED_NEST_TOOLS).sort(), [...nestFiles].sort(), 'the table names tools Nest no longer serves, or misses one')
+    for (const local of Object.values(SHADOWED_NEST_TOOLS)) {
+      assert.match(local, /^ys_/)
+      const name = local.split(' ')[0] ?? local
+      assert.ok(merged.names.includes(name), `${name} is not a local tool`)
+    }
   })
 
   it('answers a call_tool that reaches a shadowed tool with the local one, without calling the Nest', async () => {
     let called = 0
     const merged = mergeNestTools(local, [nestTool('call_tool', async () => { called++; return 'ran' })])
-    const result = await merged.execute('call_tool', JSON.stringify({ name: 'read_text_file', arguments: { path: 'a.txt' } }), { workspaceRoots: [] })
+    const result = await merged.execute('call_tool', JSON.stringify({ name: 'read_file', arguments: { path: 'a.txt' } }), { workspaceRoots: [] })
     assert.equal(result.isError, true)
-    assert.match(result.content, /read_text_file works on the Nest's own folders.*Use ys_read_file instead/)
+    assert.match(result.content, /read_file works on the Nest's own folders.*Use ys_read_file instead/)
+    assert.equal(called, 0)
+    const listed = await merged.execute('call_tool', JSON.stringify({ name: 'list_files', arguments: { path: 'project' } }), { workspaceRoots: [] })
+    assert.match(listed.content, /Use ys_list_directory instead/)
     assert.equal(called, 0)
     const other = await merged.execute('call_tool', JSON.stringify({ name: 'web_search', arguments: {} }), { workspaceRoots: [] })
     assert.equal(other.content, 'ran')
+  })
+
+  it('takes shadowed tools out of search_tools results, and says which local tool does the job', async () => {
+    const reply = {
+      match: 'close',
+      howToCall: 'call_tool({"name": <name>, "arguments": {...}})',
+      tools: [{ name: 'search_files', inputSchema: {} }, { name: 'git_log', inputSchema: {} }],
+    }
+    const merged = mergeNestTools(local, [nestTool('search_tools', async () => JSON.stringify(reply))])
+    const result = await merged.execute('search_tools', JSON.stringify({ query: 'find a file' }), { workspaceRoots: [] })
+    const got = JSON.parse(result.content)
+    assert.deepEqual(got.tools.map((t: { name: string }) => t.name), ['git_log'])
+    assert.match(got.note, /search_files → ys_glob/)
+    assert.equal(got.howToCall, reply.howToCall, 'the rest of the reply changed')
+  })
+
+  it('filters the categories listing too, and leaves a reply without shadowed tools as it was', () => {
+    const cats = JSON.stringify({ match: 'categories', note: 'Nothing matched.', categories: [
+      { category: 'files', tools: ['delete_file', 'write_file'] },
+      { category: 'git', tools: ['git_log', 'git_status'] },
+    ] })
+    const got = JSON.parse(withoutShadowedResults(cats))
+    assert.deepEqual(got.categories, [{ category: 'git', tools: ['git_log', 'git_status'] }], 'an emptied category stayed, or a shadowed name did')
+    assert.match(got.note, /^Nothing matched\. Left out: .*delete_file → ys_delete_file/)
+    const clean = JSON.stringify({ match: 'exact', tools: [{ name: 'git_log' }] })
+    assert.equal(withoutShadowedResults(clean), clean)
+    assert.equal(withoutShadowedResults('No tools on this server match.'), 'No tools on this server match.')
   })
 })

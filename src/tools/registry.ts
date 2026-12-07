@@ -244,24 +244,25 @@ export interface NestToolRef {
  * for them reads, writes or searches the wrong place: in the Crestline run
  * (2026-11-24) `read_text_file` read the Nest's `.vscode/extensions.json`,
  * not the workspace's, and the model concluded it "needs forward slashes".
- * They are left out of the merged catalog, and a call_tool that names one is
- * answered with the local tool instead.
+ * They are left out of the merged catalog, out of search_tools' results, and
+ * a call_tool that names one is answered with the local tool instead.
+ *
+ * The names are Nest's since unified files (2026-12-04): read_text_file,
+ * list_directory and the upstream server's other tools are gone, and
+ * list_files and delete_file were missing, so the model could list the
+ * Nest's folders but not read them, and delete there. view_image stays: there
+ * is no ys_ tool for an image yet. This table is a stopgap. The
+ * client-tool placement plan moves the hiding into Nest, from jobs each tool
+ * declares, and deletes it.
  */
 export const SHADOWED_NEST_TOOLS: Readonly<Record<string, string>> = {
   read_file: 'ys_read_file',
-  read_text_file: 'ys_read_file',
-  read_media_file: 'ys_read_file',
-  read_multiple_files: 'ys_read_file',
+  list_files: 'ys_list_directory',
+  search_files: 'ys_glob (by name) or ys_grep (by content)',
   write_file: 'ys_write_file',
   edit_file: 'ys_replace',
   create_directory: 'ys_write_file (it creates the folders a new file needs)',
-  list_directory: 'ys_list_directory',
-  list_directory_with_sizes: 'ys_list_directory',
-  directory_tree: 'ys_list_directory',
-  move_file: 'ys_move_file',
-  search_files: 'ys_glob (by name) or ys_grep (by content)',
-  get_file_info: 'ys_list_directory',
-  list_allowed_directories: 'ys_list_directory',
+  delete_file: 'ys_delete_file',
 }
 
 /** What the model reads when it reaches a shadowed Nest tool through call_tool. */
@@ -270,6 +271,43 @@ export function shadowedToolText(name: string): string {
     `Not run: ${name} works on the Nest's own folders, not this workspace, so it would read or change the wrong files. ` +
     `Use ${SHADOWED_NEST_TOOLS[name]} instead.`
   )
+}
+
+/**
+ * search_tools' reply with the shadowed tools taken out, so it never offers a
+ * tool call_tool here refuses. The reply is Nest's JSON (search-tools-provider
+ * callRows, or the categories listing). When it named a shadowed tool, a note
+ * says which local tool does that job. Text that is not that JSON is
+ * returned unchanged.
+ */
+export function withoutShadowedResults(text: string): string {
+  let reply: unknown
+  try { reply = JSON.parse(text) } catch { return text }
+  if (!reply || typeof reply !== 'object') return text
+  const r = reply as { note?: unknown; tools?: unknown; categories?: unknown }
+  const dropped: string[] = []
+  const keep = (name: unknown): boolean => {
+    if (typeof name === 'string' && Object.hasOwn(SHADOWED_NEST_TOOLS, name)) {
+      dropped.push(name)
+      return false
+    }
+    return true
+  }
+  if (Array.isArray(r.tools)) {
+    r.tools = r.tools.filter((t) => keep(t && typeof t === 'object' ? (t as { name?: unknown }).name : undefined))
+  }
+  if (Array.isArray(r.categories)) {
+    r.categories = r.categories
+      .map((c) => (c && typeof c === 'object' && Array.isArray((c as { tools?: unknown }).tools)
+        ? { ...c, tools: ((c as { tools: unknown[] }).tools).filter(keep) }
+        : c))
+      .filter((c) => !(c && typeof c === 'object' && Array.isArray((c as { tools?: unknown }).tools) && (c as { tools: unknown[] }).tools.length === 0))
+  }
+  if (dropped.length === 0) return text
+  const instead = [...new Set(dropped)].map((n) => `${n} → ${SHADOWED_NEST_TOOLS[n]}`).join('; ')
+  const note = `Left out: Nest file tools, which work on the Nest's own folders, not this workspace. Use the workspace's tools instead (${instead}).`
+  r.note = typeof r.note === 'string' && r.note ? `${r.note} ${note}` : note
+  return JSON.stringify(r)
 }
 
 /** The tool a call_tool call names, when it is a shadowed Nest file tool. */
@@ -331,7 +369,8 @@ export function mergeNestTools(
       const shadowed = ref.name === 'call_tool' ? shadowedTarget(args) : null
       if (shadowed) return Promise.resolve(toolError(shadowedToolText(shadowed)))
       return ref.execute(args, context).then((content) => ({
-        content,
+        // search_tools must not offer what call_tool above refuses.
+        content: ref.name === 'search_tools' ? withoutShadowedResults(content) : content,
         isError: false,
         summary: `${ref.name} (ran on Nest)`,
         truncated: false,

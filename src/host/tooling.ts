@@ -23,6 +23,7 @@ import { McpHost, withProjectMeta, type McpTool } from '../nest/mcp-host.ts'
 import { BackgroundProcesses } from '../tools/background-processes.ts'
 import { stripAnsi } from '../tools/command-run.ts'
 import { createToolRegistry, mergeNestTools, type NestToolRef, type ToolRegistry } from '../tools/registry.ts'
+import type { ToolContext } from '../tools/types.ts'
 import { makeNestApprovalDeps, promptInChat } from '../ui/nest-approval.ts'
 import { diagnosticsProvider, editorStateProvider, resolveRipgrep, symbolProvider } from '../ui/tool-providers.ts'
 import { config } from './config.ts'
@@ -152,20 +153,24 @@ export function createTooling(deps: ToolingDeps): Tooling {
           const refs: NestToolRef[] = mcpTools
             .filter((t) => !currentDisabled.has(t.name))
             .map((t) => {
+              const call = async (args: unknown, context: ToolContext) => {
+                // Ask on the card of the conversation that made the call.
+                const ask = context.conversationId ? deps.askerFor(context.conversationId) : undefined
+                return callWithApproval(t.name, args, approvalInfo(t.meta), {
+                  ...approvals,
+                  ...(ask ? { prompt: (request) => promptInChat(request, ask) } : {}),
+                  call: (meta) => host.callToolResult(t.name, args, withProjectMeta(meta, deps.projectId())),
+                })
+              }
               const ref: NestToolRef = {
                 name: t.name,
                 description: t.description,
                 inputSchema: t.inputSchema,
-                execute: async (args: unknown, context) => {
-                  // Ask on the card of the conversation that made the call.
-                  const ask = context.conversationId ? deps.askerFor(context.conversationId) : undefined
-                  return (
-                    await callWithApproval(t.name, args, approvalInfo(t.meta), {
-                      ...approvals,
-                      ...(ask ? { prompt: (request) => promptInChat(request, ask) } : {}),
-                      call: (meta) => host.callToolResult(t.name, args, withProjectMeta(meta, deps.projectId())),
-                    })
-                  ).text
+                execute: async (args: unknown, context) => (await call(args, context)).text,
+                // A nest: path's routed call reads whether it failed (nest-routing.ts).
+                call: async (args: unknown, context) => {
+                  const out = await call(args, context)
+                  return { text: out.text, isError: out.isError }
                 },
               }
               if (t.meta) ref.meta = t.meta
@@ -185,7 +190,9 @@ export function createTooling(deps: ToolingDeps): Tooling {
               return ref
             })
           try {
-            mergedTools = mergeNestTools(tools, refs)
+            // An image view_image linked on the server, for a nest: path
+            // (nest-routing.ts): fetched as Nest's own client fetches it.
+            mergedTools = mergeNestTools(tools, refs, { fetchFile: (path) => client.downloadFile(path) })
             log.info(`mcp: merged ${refs.length} Nest tools with ${tools.names.length} local ys_* tools`)
             pushTools()
           } catch (err) {

@@ -220,6 +220,23 @@ export class NestClient {
     return this.request<McpServersResponse>('/redstart/mcp-servers', signal ? { signal } : {})
   }
 
+  /**
+   * One of the caller's files on the Nest, as bytes (GET /files/download, the
+   * route chat-ui fetches a linked image from). Null when it is missing or
+   * refused: a picture the model cannot see is not an error to the caller.
+   */
+  async downloadFile(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+    const headers = new Headers()
+    if (this.credential) headers.set('Authorization', `Bearer ${credentialValue(this.credential)}`)
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const res = await this.doFetch(`${this.baseUrl}/files/download?path=${encodeURIComponent(path)}`, {
+      headers,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!res.ok) return null
+    return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? '' }
+  }
+
   // --- Projects -------------------------------------------------------------
 
   /** The signed-in account's Nest projects (owner-only until sharing lands). */

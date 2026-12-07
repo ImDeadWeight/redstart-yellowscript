@@ -41,6 +41,8 @@ import { checkWrite, stricter, type WriteVerdict } from './protected-paths.ts'
 import * as fs from 'node:fs'
 import type { BackgroundProcesses } from './background-processes.ts'
 import { createCheckPageTool, type CheckPageDeps } from './check-page-tool.ts'
+import { viewImageTool } from './view-image.ts'
+import { jobsOf, nestToolJob, NO_NEST, routeNestCall, type NestCallOutcome, type NestRoutes } from './nest-routing.ts'
 
 /** One entry of the OpenAI-compatible `tools` array. */
 export interface ToolPayloadEntry {
@@ -97,6 +99,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
   const symbols = options.symbols ?? null
   const tools: Tool[] = [
     createReadFileTool(symbols),
+    viewImageTool,
     listDirectoryTool,
     createGlobTool(options.ripgrepPath),
     createGrepTool(options.ripgrepPath),
@@ -131,14 +134,15 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     byName.set(name, tool)
   }
 
-  return registryOver(tools, byName, options.unifiedDiff ? [] : [editFile])
+  return registryOver(tools, byName, options.unifiedDiff ? [] : [editFile], NO_NEST)
 }
 
 /**
  * The registry over a tool set. `hidden` tools are not offered to the model
- * but still run when called by name.
+ * but still run when called by name. `nest` is how a `nest:` path reaches the
+ * server (nest-routing.ts); with no Nest merged in, such a path says so.
  */
-function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>, hidden: readonly Tool[]): ToolRegistry {
+function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>, hidden: readonly Tool[], nest: NestRoutes): ToolRegistry {
   const runnable = new Map(byName)
   for (const tool of hidden) if (!runnable.has(tool.definition.name)) runnable.set(tool.definition.name, tool)
 
@@ -184,6 +188,14 @@ function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>,
         const names = [...byName.keys()]
         const known = suggestTools(name, names).tools.length > 0
         return toolError(`${unknownToolText(name, names)}${known ? '' : ` Available tools: ${names.join(', ')}.`}`)
+      }
+
+      // A nest: path is the server's file: the call goes there, through
+      // Nest's own tool and approval, and never touches the workspace.
+      const routed = routeNestCall(tool.definition.name, args, context, nest)
+      if (routed) {
+        const result = await routed
+        return parsed.repairs?.length ? { ...result, argumentsRepaired: parsed.repairs } : result
       }
 
       // The caller's context, roots and all: a local ys_* tool handed empty
@@ -233,87 +245,12 @@ export interface NestToolRef {
   meta?: Record<string, unknown>
   /** The host calls this to execute the tool on the Nest via McpHost.callTool. */
   execute: (args: unknown, context: ToolContext) => Promise<string>
+  /** The same call, with whether it failed: what a routed nest: path reads
+   *  (nest-routing.ts). Absent: execute's text, taken as a success. */
+  call?: (args: unknown, context: ToolContext) => Promise<NestCallOutcome>
   /** A tool Nest defines but this host answers itself (artifact_check):
    *  run here instead of on Nest, with a full result (images included). */
   executeLocal?: (args: unknown, context: ToolContext) => Promise<ToolResult>
-}
-
-/**
- * Nest's File System tools, and the ys_* tool that does each job in the
- * workspace. Nest's work on the Nest's own folders, so a model that reaches
- * for them reads, writes or searches the wrong place: in the Crestline run
- * (2026-11-24) `read_text_file` read the Nest's `.vscode/extensions.json`,
- * not the workspace's, and the model concluded it "needs forward slashes".
- * They are left out of the merged catalog, out of search_tools' results, and
- * a call_tool that names one is answered with the local tool instead.
- *
- * The names are Nest's since unified files (2026-12-04): read_text_file,
- * list_directory and the upstream server's other tools are gone, and
- * list_files and delete_file were missing, so the model could list the
- * Nest's folders but not read them, and delete there. view_image stays: there
- * is no ys_ tool for an image yet. This table is a stopgap. The
- * client-tool placement plan moves the hiding into Nest, from jobs each tool
- * declares, and deletes it.
- */
-export const SHADOWED_NEST_TOOLS: Readonly<Record<string, string>> = {
-  read_file: 'ys_read_file',
-  list_files: 'ys_list_directory',
-  search_files: 'ys_glob (by name) or ys_grep (by content)',
-  write_file: 'ys_write_file',
-  edit_file: 'ys_replace',
-  create_directory: 'ys_write_file (it creates the folders a new file needs)',
-  delete_file: 'ys_delete_file',
-}
-
-/** What the model reads when it reaches a shadowed Nest tool through call_tool. */
-export function shadowedToolText(name: string): string {
-  return (
-    `Not run: ${name} works on the Nest's own folders, not this workspace, so it would read or change the wrong files. ` +
-    `Use ${SHADOWED_NEST_TOOLS[name]} instead.`
-  )
-}
-
-/**
- * search_tools' reply with the shadowed tools taken out, so it never offers a
- * tool call_tool here refuses. The reply is Nest's JSON (search-tools-provider
- * callRows, or the categories listing). When it named a shadowed tool, a note
- * says which local tool does that job. Text that is not that JSON is
- * returned unchanged.
- */
-export function withoutShadowedResults(text: string): string {
-  let reply: unknown
-  try { reply = JSON.parse(text) } catch { return text }
-  if (!reply || typeof reply !== 'object') return text
-  const r = reply as { note?: unknown; tools?: unknown; categories?: unknown }
-  const dropped: string[] = []
-  const keep = (name: unknown): boolean => {
-    if (typeof name === 'string' && Object.hasOwn(SHADOWED_NEST_TOOLS, name)) {
-      dropped.push(name)
-      return false
-    }
-    return true
-  }
-  if (Array.isArray(r.tools)) {
-    r.tools = r.tools.filter((t) => keep(t && typeof t === 'object' ? (t as { name?: unknown }).name : undefined))
-  }
-  if (Array.isArray(r.categories)) {
-    r.categories = r.categories
-      .map((c) => (c && typeof c === 'object' && Array.isArray((c as { tools?: unknown }).tools)
-        ? { ...c, tools: ((c as { tools: unknown[] }).tools).filter(keep) }
-        : c))
-      .filter((c) => !(c && typeof c === 'object' && Array.isArray((c as { tools?: unknown }).tools) && (c as { tools: unknown[] }).tools.length === 0))
-  }
-  if (dropped.length === 0) return text
-  const instead = [...new Set(dropped)].map((n) => `${n} → ${SHADOWED_NEST_TOOLS[n]}`).join('; ')
-  const note = `Left out: Nest file tools, which work on the Nest's own folders, not this workspace. Use the workspace's tools instead (${instead}).`
-  r.note = typeof r.note === 'string' && r.note ? `${r.note} ${note}` : note
-  return JSON.stringify(r)
-}
-
-/** The tool a call_tool call names, when it is a shadowed Nest file tool. */
-function shadowedTarget(args: unknown): string | null {
-  const target = args && typeof args === 'object' ? (args as { name?: unknown }).name : undefined
-  return typeof target === 'string' && Object.hasOwn(SHADOWED_NEST_TOOLS, target.trim()) ? target.trim() : null
 }
 
 /**
@@ -329,13 +266,27 @@ function shadowedTarget(args: unknown): string | null {
 export function mergeNestTools(
   local: ToolRegistry,
   nestTools: readonly NestToolRef[],
+  options: { fetchFile?: NestRoutes['fetchFile'] } = {},
 ): ToolRegistry {
   const merged: Tool[] = [...local.tools]
   const byName = new Map(local.tools.map((t) => [t.definition.name, t] as const))
+  // The jobs the workspace's tools do (client-tool placement plan, Phase 4).
+  // A Nest tool that declares one of them is not offered: Nest hides it from
+  // the completion too, and a nest: path reaches it through the local tool.
+  const localJobs = jobsOf([...local.names, ...local.hidden.map((t) => t.definition.name)])
+  const refs = new Map(nestTools.map((t) => [t.name, t] as const))
+  const nest: NestRoutes = {
+    call: (name, args, context) => {
+      const ref = refs.get(name)
+      if (!ref) return null
+      return ref.call ? ref.call(args, context) : ref.execute(args, context).then((text) => ({ text, isError: false }))
+    },
+    ...(options.fetchFile ? { fetchFile: options.fetchFile } : {}),
+  }
 
   for (const nest of nestTools) {
-    // The workspace's own tools do these jobs, in the right place.
-    if (Object.hasOwn(SHADOWED_NEST_TOOLS, nest.name)) continue
+    const job = nestToolJob(nest.meta)
+    if (job && localJobs.has(job)) continue
     // The ys_ namespace is the local tool contract (HANDOFF correction 1). A
     // Nest tool leaking in here is the silent, dangerous failure this prevents:
     // the model calls `write_file` intending a workspace write and hits Nest's
@@ -365,12 +316,11 @@ export function mergeNestTools(
     const ref = nest
     wrapped.execute = (args: unknown, context: ToolContext) => {
       if (ref.executeLocal) return ref.executeLocal(args, context)
-      // Nest's catalog dispatcher can still reach a shadowed tool by name.
-      const shadowed = ref.name === 'call_tool' ? shadowedTarget(args) : null
-      if (shadowed) return Promise.resolve(toolError(shadowedToolText(shadowed)))
+      // A tool hidden here, reached through call_tool or search_tools, is
+      // answered by Nest: the session declared this app (mcp-host), so
+      // Nest's placement names the workspace tool instead.
       return ref.execute(args, context).then((content) => ({
-        // search_tools must not offer what call_tool above refuses.
-        content: ref.name === 'search_tools' ? withoutShadowedResults(content) : content,
+        content,
         isError: false,
         summary: `${ref.name} (ran on Nest)`,
         truncated: false,
@@ -381,7 +331,7 @@ export function mergeNestTools(
     byName.set(nest.name, wrapped)
   }
 
-  return registryOver(merged, byName, local.hidden)
+  return registryOver(merged, byName, local.hidden, nest)
 }
 
 export type ParsedArguments = { ok: true; value: unknown; repairs?: RepairKind[] } | { ok: false; reason: string }

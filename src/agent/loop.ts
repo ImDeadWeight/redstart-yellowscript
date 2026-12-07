@@ -754,6 +754,7 @@ export function callInfo(name: string, args: string): CallInfo {
 export function callKind(name: string, args: string): CallKind {
   switch (name) {
     case 'ys_read_file':
+    case 'ys_view_image':
     case 'ys_editor_context':
     case 'ys_process_output':
       return 'read'

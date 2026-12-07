@@ -183,6 +183,7 @@ act on).
 | Tool | What it does |
 |---|---|
 | `ys_read_file` | A file's content, truncated at 20k characters. Over 400 lines without `offset`: its outline and first 80 lines. |
+| `ys_view_image` | A PNG, JPEG, GIF or WebP image (up to 4 MB), shown to the model when it reads images. |
 | `ys_outline` | A file's functions, classes and methods with line ranges. |
 | `ys_find_symbol` | Where a name is defined (up to 20). |
 | `ys_references` | Every use of a symbol (up to 40). |
@@ -192,6 +193,28 @@ act on).
 | `ys_diagnostics` | VS Code's errors, warnings and hints, with locations. |
 | `ys_editor_context` | The open file, cursor, selection, and open files. |
 | `ys_check_page` | Loads a `localhost` URL or workspace HTML file in headless Edge/Chrome/Chromium: exceptions, console errors, failed requests, canvases and visible text, and a screenshot (to the model only if it reads images). Up to 20 `steps` act on the page (`key`, `click`, `type`, `wait_for`, `inspect`…); `eval` reads a value afterwards. `YELLOWSCRIPT_BROWSER` picks the browser. |
+
+### Files on the Nest (`nest:` paths)
+
+A project's shared files and your own files on the Nest are not in the
+workspace. A path that starts with `nest:` reaches them through the same
+tools: `ys_read_file nest:project/billing/notes.md` runs the Nest's
+`read_file` on `project/billing/notes.md`. Any other path is the
+workspace's.
+
+| Tool | With a `nest:` path |
+|---|---|
+| `ys_read_file`, `ys_list_directory`, `ys_view_image` | The Nest's `read_file`, `list_files`, `view_image` (the picture is fetched and shown). |
+| `ys_glob` | The Nest's `search_files`, by name. |
+| `ys_write_file`, `ys_replace` | The Nest's `write_file`, `edit_file`, with the Nest's approval card, not the diff review. `replace_all` is refused. |
+| `ys_delete_file` | The Nest's `delete_file`, asked about every time. |
+| `ys_grep`, `ys_move_file` | Refused, with what to do instead: the Nest searches by name only, and a file is not moved between machines. |
+
+Paths in the results come back with the prefix. The Nest leaves its own
+file tools out of this window's requests, `search_tools` and `call_tool`,
+because each declares its job and Yellowscript declares that its tools do
+those jobs (the Nest's client-tool placement plan). The merge here leaves
+them out by the same job, not by a list of names.
 
 ### Writes (reviewed, checkpointed)
 

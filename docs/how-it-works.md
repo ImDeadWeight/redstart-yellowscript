@@ -284,21 +284,35 @@ projects to pass as `cwd`.
   workspace files (`dir`, `type`, `findstr`, `ls`, `cat`, `grep`, `rg`,
   `find` without `-exec` or `-delete`), versions, package facts (`npm ls`,
   `npm view`), read-only git (`status`, `diff`, `log`, `show`, `blame`), and
-  `node --check`. Git runs with hooks, fsmonitor, external diffs and the
-  pager turned off.
+  `node --check`, and `echo`. Git runs with hooks, fsmonitor, external diffs
+  and the pager turned off.
 - **The project's own checks** (`commands.autoRunProjectChecks`): its `test`,
   `build`, `lint`, `typecheck`, `check` and `format:check` scripts (unless
   this run changed them), a `dev`, `start`, `serve` or `preview` script in
   the background, locally installed `vitest run`, `jest`, `eslint`,
   `prettier --check` and `playwright test`, and `pytest`, `ruff check`,
   `mypy`, `cargo` and `go` checks.
-- **A prefix you allowed** (`allowedCommands`), added by **Always allow**.
-- **An `&&` chain** whose every part would run on its own; a leading `cd`
-  into a workspace folder moves where the rest is judged from. When exactly
-  one part asks, **Always allow** is offered for that part. `2>&1` and
-  `2>nul` are ignored when a line is judged.
+- **A rule you allowed** (`allowedCommands`), added by **Always allow**:
+  either a command prefix, or a curl rule. `curl @local` lets curl read from
+  `localhost`, `127.0.0.1` or `[::1]` on any port; `curl @host:<name>` lets
+  it GET or HEAD from exactly that host. A curl rule covers only flags it
+  knows: `-o` and a trailing `> file` must land in a writable workspace file
+  (or `NUL`, `/dev/null`), `-b`/`-c` cookie files likewise, and a body
+  (`-d`, `-F`, `--data*`, `--json`) or a method other than GET/HEAD is
+  allowed against this machine only. A body read from a file (`@file`,
+  `=<file`), `-T`, `-K` and any flag the rule doesn't know always ask.
+  Always allow on a curl line offers the curl rule rather than the exact
+  line.
+- **A compound line** whose every part would run on its own. Parts are split
+  on `&&`, `||`, `|`, and `&` (Windows) or `;` (elsewhere); a leading `cd`
+  into a workspace folder moves where the rest is judged from (across `&&`,
+  `&` and `;`, not `||` or a pipe). When parts ask, **Always allow** offers a
+  rule for each one, and the card names them all. `2>&1`, `1>&2` and
+  redirects to `NUL`, `/dev/null` or `$null` are ignored when a line is
+  judged.
 
-Everything else asks: a pipe, `;`, `||`, a redirect, a variable
+Everything else asks: a subshell, a second line, a POSIX background `&`, a
+redirect into a file, `<`, an operator inside quotes, a variable
 (`$HOME`, `%USERPROFILE%`, `~`), a path outside the workspace, inside
 `.git`, or a secrets file, or a search of a folder that holds one. Paths are
 judged where they really lead: a symlink or junction in the workspace that
@@ -385,6 +399,13 @@ it pauses the chat model for everyone while it draws. The logic is in
   for a division) or a template string nested inside another could refuse a
   whole file; `ys_replace` still edits it. On 2,450 files from Yellowscript
   and Nest it flagged none.
+- **Commands run with your rights, not in a sandbox.** The rules decide what
+  asks; nothing stops a command once it runs. A redirect into a file asks
+  unless it is a curl rule's own trailing `> file`.
+- **Piping into another program asks.** `| more`, `| findstr`, `| python -c`
+  are judged part by part, and `python -c`, `npx --yes` and `timeout` are on
+  no list, so a line with one asks; in the Jetlag transcripts that was 5 of 46
+  curl lines.
 - **The claimed-change check is wording.** It catches "that's fixed now",
   "I've updated …" and "**The fix** (`file`)" when nothing was written; other
   phrasings get through.

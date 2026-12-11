@@ -112,6 +112,11 @@ export function totalTokens(messages: readonly BudgetMessage[]): number {
   return messages.reduce((sum, m) => sum + messageTokens(m), 0)
 }
 
+/** This content is a stub that stands in for a trimmed result. */
+export function isStub(content: unknown): boolean {
+  return contentText(content).startsWith(STUB_MARK)
+}
+
 /** The stub that replaces an old tool result. */
 export function resultStub(toolName: string, originalChars: number): string {
   return (

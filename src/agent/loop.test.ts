@@ -12,7 +12,6 @@ import {
   callKind,
   STAGNATION_OFF,
   withHostTools,
-  withTailNotes,
   HARNESS_NOTE_HEADER,
   REPLY_MAX_TOKENS,
   type CompletionStreamer,
@@ -1004,34 +1003,25 @@ describe('runAgentLoop — a run that is going nowhere', () => {
   })
 })
 
-describe('withTailNotes', () => {
-  const tool = { role: 'tool', content: 'result' }
-  const planNote = '[Automatic note, not from the user] Current plan:\n[>] Write the tests'
-  test('after a tool result, the notes go into it, under a line that says who wrote them', () => {
-    const out = withTailNotes([tool], ['a', null, 'b'])
-    assert.equal(out.length, 1)
-    assert.equal(out[0]!.content, `result\n\n${HARNESS_NOTE_HEADER}\na\n\nb`)
-    const same = [tool]
-    assert.equal(withTailNotes(same, [null, '']), same, 'nothing to add: the same array')
-    // The stored message is not edited.
-    assert.equal(tool.content, 'result')
-  })
-  test("agent-core's plan note is folded into the tool result too, not left as a user message", () => {
-    const out = withTailNotes([tool, { role: 'user', content: planNote }], ['note'])
-    assert.equal(out.length, 1)
-    assert.equal(out[0]!.content, `result\n\n${HARNESS_NOTE_HEADER}\n${planNote}\n\nnote`)
-    // Alone, it moves as well.
-    assert.equal(withTailNotes([tool, { role: 'user', content: planNote }], []).length, 1)
-  })
-  test('a result with image parts gets a text part', () => {
-    const out = withTailNotes([{ role: 'tool', content: [{ type: 'text', text: 'shot' }, { type: 'image_url' }] }], ['n'])
-    assert.deepEqual((out[0]!.content as unknown[]).at(-1), { type: 'text', text: `${HARNESS_NOTE_HEADER}\nn` })
-  })
-  test("with no tool result (after an answer, or a person's message) the notes stay a user message", () => {
-    assert.deepEqual(withTailNotes([{ role: 'assistant', content: 'done' }], ['n']).at(-1), { role: 'user', content: 'n' })
-    // A person's own message is never edited, even when it starts like a note.
-    const person = [{ role: 'user', content: '[Automatic note, not from the user] mine' }]
-    assert.equal(withTailNotes(person, ['n']).length, 2)
+describe('runAgentLoop — every request extends the last (note-ledger.ts)', () => {
+  test('with a plan open, each request starts with the previous one, unchanged', async () => {
+    // The Jetlag runs (2026-12-08): a note that moved each request cost a
+    // hybrid model its whole cache, every request.
+    const read = () => streamResult({ toolCalls: [callDelta('ys_read_file', '{"path":"a.txt"}')] })
+    const client = scriptedStreamer([read(), read(), read(), streamResult({ content: 'Done.' })])
+    const steps: PlanStep[] = [{ text: 'Read the file', status: 'in_progress' }, { text: 'Answer', status: 'pending' }]
+    await runAgentLoop({ client, request: baseRequest, tools: registry(), toolContext, plan: { get: () => steps, save: () => {} } })
+    // Four, and a fifth: the plan is still open after the answer, so the
+    // completion check asks once more. It must extend the last request too.
+    assert.equal(client.requests.length, 5)
+    for (let i = 1; i < client.requests.length; i++) {
+      const before = client.requests[i - 1]!.messages
+      const now = client.requests[i]!.messages
+      assert.deepEqual(now.slice(0, before.length), before, `request ${i + 1} rewrote request ${i}`)
+    }
+    // The plan note went once, not with every request.
+    const all = JSON.stringify(client.requests.at(-1)!.messages)
+    assert.equal(all.split('Current plan').length - 1, 1)
   })
 })
 

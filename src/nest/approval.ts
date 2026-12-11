@@ -98,6 +98,18 @@ export function approvalRequired(result: unknown): PendingApproval | null {
   }
 }
 
+/**
+ * Nest tools Yellowscript asks about on every call, whatever Nest's rule and
+ * whatever the account has always allowed. Stricter than Nest, never looser.
+ *
+ * generate_image pauses the chat model for everyone while it draws. In Jetlag
+ * chat 2 (2026-12-08) the model called it by mistake, with the prompt "x",
+ * in the middle of a coding run; the account had always allowed it from the
+ * chat, so nothing asked, and llama-server was stopped mid-run to free the
+ * GPU. A coding agent rarely means to make a picture, so here it asks.
+ */
+export const ASK_EVERY_TIME: ReadonlySet<string> = new Set(['generate_image'])
+
 /** One tools/call as the gate sees it. */
 export interface NestCallResult {
   text: string
@@ -151,6 +163,9 @@ export async function callWithApproval(
     tool = target.name
     args = target.args
   }
+  // Asked every time here, with no "Always allow" (ASK_EVERY_TIME). Whether
+  // Nest enforces it is Nest's call and is left as it said.
+  if (ASK_EVERY_TIME.has(tool) && info.rule !== 'always') info = { ...info, rule: 'always' }
   const fireAndForget = (p: Promise<void>, what: string) => {
     p.catch((err: unknown) => log(`approvals: ${what} failed — ${err instanceof Error ? err.message : String(err)}`))
   }

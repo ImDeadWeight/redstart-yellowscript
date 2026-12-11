@@ -185,17 +185,13 @@ then comes back with `npm run sync:agent-core`.
 **CI.** `npm run check` runs on every pull request and every push to
 `main` (`.github/workflows/ci.yml`).
 
-**Releasing.** A tag that matches `package.json`'s version, made on `main`,
-publishes a GitHub release with the `.vsix`
-(`.github/workflows/release.yml`):
-
-```bash
-npm version patch          # or minor / major; commits and tags v<version>
-git push --follow-tags
-```
-
-A pre-release version (`0.2.0-beta.1`) becomes a pre-release. Running the
-workflow by hand builds the `.vsix` as an artifact without releasing.
+**Releasing.** Run **Actions → Release → Run workflow** on `main`
+(`.github/workflows/release.yml`). It bumps `package.json` to the next
+`X.Y.Z-alpha.N`, runs the whole check, packages the `.vsix`, pushes the bump
+to `main` with its tag (`vX.Y.Z-alpha.N`), and publishes a pre-release on the
+[Releases](https://github.com/ImDeadWeight/redstart-yellowscript/releases)
+page with the `.vsix` attached. Nothing is pushed unless the package built.
+To start a new minor or leave alpha, set the version by hand in a PR.
 
 ## Docs
 

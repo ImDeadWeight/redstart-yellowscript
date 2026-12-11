@@ -52,8 +52,19 @@ and History lists it as running. Chats are saved per workspace.
 
 - **Streaming** has two channels: the answer, and the model's reasoning
   (collapsed).
-- **Prompt queuing:** while a turn runs, new prompts queue behind it. Stop
-  ends the queue too, and the queued text goes back into the composer.
+- **Adding to a running task:** while a task runs, Enter sends your message
+  into it. It shows in the turn ("You, while it worked"), and the model gets
+  it at its next step (after the tool it is running), as your own message,
+  and carries on with it in mind. A message sent while the model is already
+  writing its final answer has no next step to join, so it is sent right
+  after, as an ordinary message. A run without tools has no steps, so there
+  it queues.
+- **Prompt queuing:** Alt+Enter queues a message for after the task instead
+  (so does a workflow, or a message with attachments). A queued message has
+  **Send now**, which adds it to the running task. Stop ends the queue too,
+  and the queued and not-yet-delivered text goes back into the composer.
+  Stop ends only the chat it is pressed in; it says when another chat is
+  still running, and **Stop All Chats** stops every one.
 - **Drafts** are kept per chat, across tab switches and reloads.
 - **Tool cards** show each call on its turn: status, arguments, the one-line
   result, a **Nest** tag for tools that ran on the server, and **recovered**
@@ -167,9 +178,16 @@ local model's window. Once a run passes 85% of the usable window, the oldest
 tool results become one-line stubs (the model can call the tool again) and
 old write calls lose their big arguments, down to 50%. Your messages and the
 newest results are never touched. What the run found (files changed, open
-errors, what reads and searches showed, notes, the open plan) then rides at
-the end of each request. The window size comes from llama-server's `/props`;
-a request refused as too large anyway is trimmed harder and sent once more.
+errors, what reads and searches showed, notes, the open plan) is then sent
+again whenever it changes. The window size comes from llama-server's
+`/props`; a request refused as too large anyway is trimmed harder and sent
+once more.
+
+Every note the loop adds to a request (the plan, that summary, a recovery
+note) stays where it was first sent, so each request is the last one plus
+what is new. On a hybrid model (Qwen 3.5 and later) llama-server can only
+rewind to a saved checkpoint, and a note that moved each request made it
+re-read most of the prompt every step (`src/agent/note-ledger.ts`).
 
 ## Workspace tools (`ys_*`)
 
@@ -326,8 +344,23 @@ unless you chose **Always allow**, destructive tools ask every time. Nest
 itself refuses an unapproved destructive call from any client; when it does,
 Yellowscript posts the decision you just made to `/approvals/:id` and repeats
 the call, never for a call you did not approve. **Always allow** is kept on
-Nest for your account, so it applies in the chat app and Twig too. The logic
-is in `src/nest/approval.ts`.
+Nest for your account, so it applies in the chat app and Twig too. One
+exception: `generate_image` asks every time here, past an Always allow, since
+it pauses the chat model for everyone while it draws. The logic is in
+`src/nest/approval.ts`.
+
+## Known gaps
+
+- **The cache fix is not measured on the real model yet.** The tests check
+  that every request extends the last; whether llama-server's `cache_n` now
+  holds across a trimmed run on Qwen4 needs a long live run.
+- **A message sent mid-run waits for the next step.** One long reply (a big
+  file write) delays it; it does not interrupt the model.
+- **Alt+Enter, Send now and the mid-run bubble have not been clicked in a
+  real VS Code window yet**, only rendered through the view-model tests.
+- **The claimed-change check is wording.** It catches "that's fixed now",
+  "I've updated …" and "**The fix** (`file`)" when nothing was written; other
+  phrasings get through.
 
 ## Development
 

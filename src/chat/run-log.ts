@@ -168,6 +168,51 @@ export function formatRunLog(effects: readonly ToolEffect[]): string | null {
   return [RUN_LOG_HEADER, ...note, ...lines].join('\n')
 }
 
+/** What a turn that did not finish says about itself (ChatMessageView's). */
+export interface UnfinishedTurn {
+  aborted?: boolean
+  error?: string
+  tools?: ReadonlyArray<{ name: string; status: string; summary?: string }>
+}
+
+/** Characters a stop line may quote of a step or an error. */
+const STOP_DETAIL_CHARS = 100
+
+/**
+ * The line for a run that did not finish, or null for one that did. The log
+ * lists what changed; without this the next message read a stopped run as a
+ * finished one (Jetlag chat 3, 2026-12-08: stopped partway through building
+ * a screen, the model next reasoned "steps 1-5 are completed").
+ *
+ * "Stopped", not "stopped by the person": a run a closed window cut off is
+ * marked aborted too. A failure never quotes its error (the model learns to
+ * imitate one it reads), and a failure before any tool ran says nothing: there
+ * is nothing it left half done.
+ */
+export function unfinishedLine(turn: UnfinishedTurn): string | null {
+  const last = turn.tools?.at(-1)
+  const where = !last
+    ? 'before any tool ran'
+    : last.status === 'running'
+      ? `in the middle of ${last.name}`
+      : `the last step: ${clip(last.summary ?? last.name)}`
+  if (turn.aborted) return `it was stopped before it finished (${where}); the rest was not done`
+  if (turn.error && last) return `it ended early, before it finished (${where}); the rest was not done`
+  return null
+}
+
+function clip(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > STOP_DETAIL_CHARS ? `${line.slice(0, STOP_DETAIL_CHARS - 1)}…` : line
+}
+
+/** `log` with the unfinished line after it, as a log of its own when there was none. */
+export function withUnfinishedLine(log: string | null, turn: UnfinishedTurn): string | null {
+  const line = unfinishedLine(turn)
+  if (!line) return log
+  return log ? `${log}\n${line}` : `${RUN_LOG_HEADER}\n${line}`
+}
+
 /** One line for an older run: `[Earlier run: wrote 4 files, ran 3 commands]`. */
 export function collapsedRunLog(effects: readonly ToolEffect[]): string | null {
   const written = new Set<string>()

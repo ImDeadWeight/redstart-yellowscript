@@ -26,8 +26,9 @@
 //                      webview's question card and checklist).
 //   limit.askContinue  the host's prompt when the turn limit is reached;
 //                      absent, the flow stops there and says so ('turn-cap').
-//   steering           never: Yellowscript queues a prompt typed mid-flow
-//                      behind the running turn instead.
+//   steering           never ends the flow. A message the person sends mid-run
+//                      joins the next request instead (options.steering,
+//                      note-ledger.ts), and the run carries on with it.
 //
 // Around the core, two agent-core records of the run:
 //
@@ -38,9 +39,13 @@
 //                      reasoning loop is caught while it streams: that
 //                      response is dropped and asked for again with the note.
 //                      onRecovery shows each one in the turn's timeline.
-//   working state      working-state.mjs keeps what the run found, and rides
-//                      at the tail of every request once old results have
-//                      been trimmed (context-budget.ts stubs them).
+//   working state      working-state.mjs keeps what the run found, and is
+//                      sent, whenever it changed, once old results have been
+//                      trimmed (context-budget.ts stubs them).
+//
+// Every note a request carries stays where it was sent, so the next request
+// extends the last one and the prompt cache holds on a hybrid model too
+// (note-ledger.ts).
 //
 // No `vscode` import: the whole loop is testable against a fake streamer.
 // =============================================================================
@@ -79,6 +84,7 @@ import {
 import type { ToolPayloadEntry } from '../tools/registry.ts'
 import { fitMessages, totalTokens, type BudgetMessage, type ContextTracker, type FitReport } from './context-budget.ts'
 import { createKeepNudge } from './keep-nudge.ts'
+import { createNoteLedger } from './note-ledger.ts'
 import { phantomCall, phantomNote } from './phantom-call.ts'
 import { createVersionNotes } from './version-note.ts'
 
@@ -273,6 +279,11 @@ export interface AgentLoopOptions {
   /** Remind the model to ys_note what a recovery taught it (keep-nudge.ts).
    *  Default: on when ys_note is offered. */
   keepNudges?: boolean | undefined
+  /** Messages the person sent while the run works. `take` hands over what
+   *  arrived since the last request (and counts it as delivered); it joins
+   *  the next request as their own message. What is never taken (the run
+   *  ended first) is the host's to send as an ordinary message. */
+  steering?: { take(): string[] } | undefined
 }
 
 /**
@@ -358,6 +369,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
   /** A package.json newer than the model knows, said once per manifest. */
   const versionNote = createVersionNotes(options.tools.names, options.toolContext.workspaceRoots)
   const workingState = createWorkingState()
+  /** Every note this run has sent, kept where it was sent (note-ledger.ts). */
+  const ledger = createNoteLedger()
   /** Asks the model to ys_note what a recovery taught it (keep-nudge.ts). */
   const keep = createKeepNudge(options.keepNudges ?? options.tools.names.includes('ys_note'))
   /** Old results have been trimmed in this run: the working state rides along. */
@@ -422,7 +435,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
           const limits = context.limits()
           if (!limits) return
           const report = fitMessages(turnMessages as BudgetMessage[], limits, force)
-          if (report.stubbed) trimmed = true
+          if (report.stubbed) {
+            trimmed = true
+            ledger.afterTrim()
+          }
           if (report.stubbed || report.shrunk || report.capped) handlers.onContextTrimmed?.(report)
         }
         /** A reasoning or argument loop caught while this response streamed
@@ -442,13 +458,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
           workingState.setPlan(options.plan?.get())
           const note = pendingNote
           // A stuck run's note is the one to read: no reminder beside it.
-          const tail = [note ?? keep.take(options.plan?.get()), trimmed && !workingState.empty ? workingState.render() : null]
+          const notes = {
+            once: [note ?? keep.take(options.plan?.get())],
+            working: trimmed && !workingState.empty ? workingState.render() : null,
+          }
           pendingNote = null
+          // What the person sent since the last request joins this one.
+          const said = options.steering?.take() ?? []
           return options.client
             .streamChatCompletion(
               {
                 ...options.request,
-                messages: toWire(withTailNotes(turnMessages, tail)),
+                messages: toWire(ledger.render(turnMessages, notes, said)),
                 // Sending tools changes what the gateway injects: it only claims
                 // Nest capabilities when a request actually carries them.
                 tools: toolPayload,
@@ -546,11 +567,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
             // again. Only when the fallback parser has nothing to recover;
             // a call written as text is the core's to run, not a phantom.
             if (!watch.looping && !result.aborted && result.toolCalls.length === 0 && !turnSignal?.aborted && phantoms === 0) {
-              const reason = phantomCall(result.content, toolRuns.length > 0)
+              const reason = phantomCall(result.content, toolRuns.length > 0, toolRuns.some(wroteSomething))
               const parser = fallbackParser()
               if (reason && !(parser && parseToolCallsFromTurn(result.content, result.reasoning, parser).length > 0)) {
                 phantoms++
-                handlers.onNotice?.('Dropped a reply that described tool calls without making them; asking again.')
+                handlers.onNotice?.(
+                  reason === 'claimed-change'
+                    ? 'Dropped a reply that said a change was made, with nothing written; asking again.'
+                    : 'Dropped a reply that described tool calls without making them; asking again.',
+                )
                 pendingNote = phantomNote(reason)
                 acc.content = ''
                 acc.reasoning = ''
@@ -702,48 +727,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
   return result
 }
 
-/** How agent-core's own tail notes (update-plan.mjs) begin. */
-const CORE_NOTE_PREFIX = '[Automatic note, not from the user]'
-
-/** The line above the notes appended to a tool result: who is speaking. */
-export const HARNESS_NOTE_HEADER = "--- From Yellowscript, the editor running this task (not part of the tool's output) ---"
-
-/**
- * `messages` with notes for this request only, so the history the server has
- * cached stays as it was.
- *
- * After a tool result they go INTO that result, under a line that says who
- * wrote them, with agent-core's own tail note (the plan's) folded in too. A
- * bracketed user message after a tool result reads as an injection: in the
- * Crestline rerun (2026-11-24) Ornith reasoned "I'll disregard this injected
- * note entirely. It's trying to manipulate me", and set the plan note and the
- * stagnation notes aside. After an answer or a person's message there is no
- * tool result to carry them, and they stay one user message.
- */
-export function withTailNotes<M extends { role: string; content?: unknown }>(messages: M[], notes: ReadonlyArray<string | null | undefined>): M[] {
-  let list = messages
-  let core: string | null = null
-  const last = list[list.length - 1]
-  if (last && last.role === 'user' && typeof last.content === 'string' && last.content.startsWith(CORE_NOTE_PREFIX) && list.length > 1 && list[list.length - 2]!.role !== 'user') {
-    core = last.content
-    list = list.slice(0, -1)
-  }
-  const all = [core, ...notes].filter((n): n is string => !!n)
-  if (all.length === 0) return messages
-  const text = all.join('\n\n')
-  const tail = list[list.length - 1]
-  if (tail && tail.role === 'tool') {
-    const note = `${HARNESS_NOTE_HEADER}\n${text}`
-    const content =
-      typeof tail.content === 'string'
-        ? `${tail.content}\n\n${note}`
-        : Array.isArray(tail.content)
-          ? [...(tail.content as unknown[]), { type: 'text', text: note }]
-          : note
-    return [...list.slice(0, -1), { ...tail, content }]
-  }
-  return [...list, { role: 'user', content: text } as M]
-}
+// Where a request's notes go (into the tool result they follow, under a line
+// that says who wrote them, never as a bracketed user message after one: in
+// the Crestline rerun, 2026-11-24, Ornith read that as an injection and set
+// the plan and stagnation notes aside) and why they stay there: note-ledger.ts.
+export { HARNESS_NOTE_HEADER } from './note-ledger.ts'
 
 /** What the stagnation monitor and the working state need to know of a call. */
 export function callInfo(name: string, args: string): CallInfo {
@@ -803,6 +791,14 @@ function nestToolKind(name: string): CallKind {
   if (/(^|_)(write|create|edit|update|delete|move|rename|replace|save)(_|$)/.test(name)) return 'write'
   if (/(^|_)(run|exec|execute|python|shell)(_|$)/.test(name)) return 'command'
   return 'other'
+}
+
+/** A call that changed something: an applied write here, or a Nest write
+ *  (an artifact, a notebook page) that did not fail. */
+function wroteSomething(run: ToolRun): boolean {
+  const effect = run.result.effect
+  if (effect?.kind === 'write') return effect.applied
+  return !run.result.isError && callKind(run.call.function.name, run.call.function.arguments) === 'write'
 }
 
 /** How a call went, for the monitor and the working state. */

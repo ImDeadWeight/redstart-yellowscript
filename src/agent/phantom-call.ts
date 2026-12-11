@@ -28,7 +28,22 @@
 import { RUN_LOG_HEADER } from '../chat/run-log.ts'
 
 /** Why a reply looks like a narrated call, or null. */
-export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated'
+export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 'claimed-change'
+
+/**
+ * A reply that says a change is DONE: "That's fixed now", "I've updated
+ * app.css", "**The fix** (`src/app.css`):". Seen in the Jetlag chats
+ * (Qwen4-35B-A3B, 2026-12-09): asked about a layout bug, the model answered
+ * "That's fixed now … The fix (`src/app.css`): 1. … 2. …" with no tool call
+ * at all, and the person found the bug still there. Only checked when
+ * nothing in the run wrote anything; worded for the present ("now",
+ * "I've"), so "I fixed it in the last message" is not caught.
+ */
+const CLAIMS = [
+  /\b(?:that|this|it)(?:'s| is| has been)\s+(?:now\s+)?(?:fixed|updated|changed|resolved|patched)\b/i,
+  /\bi(?:'ve| have)\s+(?:now\s+|just\s+|also\s+)*(?:fixed|updated|changed|edited|applied|added|removed|replaced|rewritten|rewrote|moved|renamed|deleted|created|patched)\b/i,
+  /\*\*the fix\*\*\s*\(`[^`]+`\)/i,
+]
 
 /** Verbs that announce a tool call ("Let me check …"), not a thought. */
 const CALL_VERBS =
@@ -64,9 +79,10 @@ function announces(paragraph: string): boolean {
  * Why a reply with NO tool calls looks like it narrated one, or null.
  * `ranTools`: this run has made real calls already. Then a copied run log
  * alone is only a bad habit (the work happened; the session cuts it off), not
- * a reason to ask again.
+ * a reason to ask again. `wroteFiles`: a write was applied in this run; a
+ * reply that says a change is done is then most likely telling the truth.
  */
-export function phantomCall(content: string, ranTools: boolean): PhantomReason | null {
+export function phantomCall(content: string, ranTools: boolean, wroteFiles = ranTools): PhantomReason | null {
   if (THINK_TAG.test(content)) return 'think-tag'
   const copied = COPIED_MARKS.some((mark) => content.includes(mark))
   // Look at the reply as it would be without the copied log.
@@ -79,6 +95,7 @@ export function phantomCall(content: string, ranTools: boolean): PhantomReason |
   const announced = own.slice(0, -1).filter(announces).length
   if (announced >= 2) return 'narrated'
   if (copied && !ranTools) return 'run-log'
+  if (!wroteFiles && own.some((p) => CLAIMS.some((claim) => claim.test(p)))) return 'claimed-change'
   return null
 }
 
@@ -100,6 +117,12 @@ export function withoutCopiedTail(content: string): string {
 
 /** The note the re-asked request carries. */
 export function phantomNote(reason: PhantomReason): string {
+  if (reason === 'claimed-change') {
+    return (
+      '[Your last reply was dropped: it said a change was made, but nothing was written in this reply, so the files are as they were. ' +
+      'To change a file, make the tool call. If the change was made in an earlier message, say so and say which one; if it was not made, say that.]'
+    )
+  }
   const what =
     reason === 'run-log'
       ? 'it wrote a "[What this run did]" log, but no tool ran: Yellowscript writes that log, from real calls'

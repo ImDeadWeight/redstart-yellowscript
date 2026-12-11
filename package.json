@@ -73,6 +73,12 @@
         "icon": "$(history)"
       },
       {
+        "command": "redstartYellowscript.stopAll",
+        "title": "Stop All Chats",
+        "category": "Yellowscript",
+        "icon": "$(debug-stop)"
+      },
+      {
         "command": "redstartYellowscript.connect",
         "title": "Connect to Nest",
         "category": "Yellowscript"

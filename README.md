@@ -106,6 +106,7 @@ Nest's address.
 | Fix with Yellowscript | A quick fix on an error or warning: sends it with the lines around it |
 | Revert Last Write / Revert Last Task | Undo the last write, or every write of the last task |
 | Show the Chat Waiting for You | The chat waiting on an approval or a question (also the status bar's bell) |
+| Stop All Chats | Stop every chat's run (Stop in a chat stops only that chat, and says when another is still running) |
 | Open Settings | Yellowscript's settings page (also the gear in the chat) |
 | Inspect Workspace Tools | Run every `ys_*` tool once and log the results |
 

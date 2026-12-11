@@ -14,7 +14,7 @@ import type { Surface } from '../ui/chat-view.ts'
 import { conversationStore } from '../ui/conversation-store.ts'
 import type { PlanStep } from '../agent/agent-core.ts'
 import type { SessionHooks } from '../agent/compose.ts'
-import { createSessions, titleFor } from './sessions.ts'
+import { createSessions, stillRunningNotice, titleFor } from './sessions.ts'
 
 function memento() {
   const data = new Map<string, unknown>()
@@ -29,7 +29,7 @@ const replies = (content: string): NestClient =>
     },
   }) as unknown as NestClient
 
-function setup(options: { state?: ConnectionState; plan?: PlanStep[] | null } = {}) {
+function setup(options: { state?: ConnectionState; plan?: PlanStep[] | null; client?: () => NestClient } = {}) {
   const conversations = conversationStore(memento() as never)
   const posted: Array<{ id: string; message: HostMessage }> = []
   const events: string[] = []
@@ -63,7 +63,7 @@ function setup(options: { state?: ConnectionState; plan?: PlanStep[] | null } = 
     configuredUrl: () => ' http://nest:19080 ',
     createSession: (conversationId, h) => {
       hooks.set(conversationId, h)
-      return new ChatSession({ getClient: () => replies('done'), onUnauthorized: () => {}, conversationId, emit: h.emit, onPersist: h.onPersist })
+      return new ChatSession({ getClient: options.client ?? (() => replies('done')), onUnauthorized: () => {}, conversationId, emit: h.emit, onPersist: h.onPersist })
     },
   })
   return { sessions, conversations, posted, events, logs, hooks, opened }
@@ -178,5 +178,42 @@ describe('titleFor', () => {
   test('one line, at most 40 characters', () => {
     assert.equal(titleFor('fix\nthe   bug'), 'fix the bug')
     assert.equal(titleFor('x'.repeat(50)), `${'x'.repeat(37)}…`)
+  })
+})
+
+/** A model that streams until the run is stopped. */
+const hangs = (): NestClient =>
+  ({
+    streamChatCompletion: (_request: unknown, _handlers: unknown, signal?: AbortSignal) =>
+      new Promise<StreamResult>((resolve) => {
+        signal?.addEventListener('abort', () => resolve({ content: '', reasoning: '', toolCalls: [], aborted: true }), { once: true })
+      }),
+  }) as unknown as NestClient
+
+describe('stopping (Jetlag, 2026-12-09: a run in another tab went on after Stop)', () => {
+  test('running() lists the chats with a run going, by title; stopAll() stops them and keeps the chats', async () => {
+    const { sessions, conversations } = setup({ client: hangs })
+    const a = conversations.create('Mobile layout', [], 'pat')
+    const b = conversations.create('God files', [], 'pat')
+    sessions.send({ id: 's1', conversationId: a.id }, 'fix the layout')
+    sessions.send({ id: 's2', conversationId: b.id }, 'list god files')
+    await new Promise((r) => setTimeout(r, 5))
+    assert.deepEqual(sessions.running().map((r) => r.title).sort(), ['God files', 'Mobile layout'])
+    sessions.get(b.id).abort()
+    await settled(sessions, b.id)
+    assert.deepEqual(sessions.running().map((r) => r.id), [a.id], 'Stop in one tab leaves the other running')
+    assert.equal(sessions.stopAll(), 1)
+    await settled(sessions, a.id)
+    assert.deepEqual(sessions.running(), [])
+    assert.ok(sessions.find(a.id), 'the chat is kept')
+  })
+
+  test('the notice names what is still running, and nothing when nothing is', () => {
+    assert.equal(stillRunningNotice([]), null)
+    assert.equal(
+      stillRunningNotice([{ title: 'Mobile layout' }]),
+      'Stopped this chat. Another chat is still running: “Mobile layout”. Stop it in its own tab, or run "Yellowscript: Stop All Chats".',
+    )
+    assert.match(stillRunningNotice([{ title: 'a' }, { title: 'b' }, { title: 'c' }, { title: 'd' }, { title: 'e' }])!, /“a”, “b”, “c” and 2 more\./)
   })
 })

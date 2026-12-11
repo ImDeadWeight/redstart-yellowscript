@@ -25,7 +25,7 @@ import {
   type WorkflowView,
 } from '../chat/protocol.ts'
 import type { SettingView } from '../chat/settings.ts'
-import { appendPart } from '../chat/turn-parts.ts'
+import { appendPart, setSaid } from '../chat/turn-parts.ts'
 
 export interface HistoryItem {
   id: string
@@ -195,6 +195,14 @@ export function applyHostMessage(state: ViewState, message: HostMessage): ViewSt
       // A notice mid-stream is a dropped reply: the call it was writing is gone.
       return patch(state, message.id, (m) => ({ ...undrafted(m), parts: appendPart(m.parts, { kind: 'notice', text: message.text }) }))
 
+    case 'turn/said':
+      if (elsewhere(state, message.conversationId)) return state
+      return patch(state, message.id, (m) => ({ ...m, parts: setSaid(m.parts, message.saidId, message.text, message.state) }))
+
+    case 'message/removed':
+      if (elsewhere(state, message.conversationId)) return state
+      return { ...state, messages: state.messages.filter((m) => m.id !== message.id) }
+
     case 'turn/drafting':
       if (elsewhere(state, message.conversationId)) return state
       return patch(state, message.id, (m) => ({ ...m, drafting: { tool: message.tool, chars: message.chars } }))
@@ -300,7 +308,7 @@ export function composerPlaceholder(state: ViewState): string {
   if (!session.canSend) return 'Connect to a Redstart Nest to start.'
   if (conversation.question) return 'Type your answer, or pick one above…'
   if (session.queued > 0) return `Queued: ${session.queued} prompt${session.queued === 1 ? '' : 's'} waiting…`
-  if (session.busy) return 'Working. Type to queue another prompt…'
+  if (session.busy) return 'Working. Enter adds to the task, Alt+Enter queues…'
   return 'Ask Yellowscript…'
 }
 

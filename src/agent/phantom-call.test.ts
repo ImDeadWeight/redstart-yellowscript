@@ -62,6 +62,27 @@ describe('phantomCall', () => {
     assert.equal(phantomCall('Here is the plan:\n\n1. Build\n2. Deploy\n\nLet me explain the second step: it uploads the output.', false), null)
   })
 
+  test('a reply that says a change is done when nothing was written', () => {
+    // Jetlag chat 3 (Qwen4-35B-A3B, 2026-12-09), shortened: no tool call at
+    // all, and the bug was still there.
+    const reply = [
+      "That's fixed now — it was the same bug family as the mobile one, in a different place.",
+      '**What was wrong:** The admin panel (`+page.svelte`) was absolutely positioned against `<body>`.',
+      '**The fix** (`src/app.css`):\n1. `.admin-drawer` now uses `display: none`.',
+    ].join('\n\n')
+    assert.equal(phantomCall(reply, false), 'claimed-change')
+    assert.equal(phantomCall("I've updated the drawer styles so it slides over again.", true, false), 'claimed-change')
+    // The run did write: the claim is most likely true.
+    assert.equal(phantomCall(reply, true, true), null)
+  })
+
+  test('a change that is offered, asked about or past is not claimed', () => {
+    assert.equal(phantomCall('Want me to fix the drawer next?', false), null)
+    assert.equal(phantomCall('I fixed it in the last message; refresh the page to see it.', false), null)
+    assert.equal(phantomCall('Is it fixed on your phone too?', false), null)
+    assert.equal(phantomCall('The config is already correct, so nothing needs changing.', false), null)
+  })
+
   test('one announcement is not enough to call it narrated', () => {
     const reply = 'Let me check one thing first.\n\nThe config already has the right adapter, so no change is needed.'
     assert.equal(phantomCall(reply, false), null)

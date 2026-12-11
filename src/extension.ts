@@ -231,6 +231,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, editorActions.codeActions, {
       providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
     }),
+    command('stopAll', () => {
+      const stopped = sessions.stopAll()
+      surfaces.pushSession()
+      void vscode.window.showInformationMessage(stopped ? `Stopped ${stopped} chat${stopped === 1 ? '' : 's'}.` : 'No chat was running.')
+    }),
     command('showWaiting', () => {
       const id = sessions.firstWaiting()
       return id ? surfaces.showConversation(id) : surfaces.openChat()

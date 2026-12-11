@@ -214,3 +214,29 @@ describe('callWithApproval — call_tool', () => {
     assert.equal(r.prompts[0]?.tool, 'delete_file')
   })
 })
+
+describe('callWithApproval — tools Yellowscript always asks about (ASK_EVERY_TIME)', () => {
+  // Jetlag chat 2, 2026-12-08: generate_image ran mid-run with prompt "x",
+  // on a grant made from the chat, and stopped the chat model to draw.
+  it('asks about generate_image every time, past a standing grant, with no "Always allow"', async () => {
+    const r = recorder({ server: [ok('made')], grants: ['generate_image'] })
+    const out = await callWithApproval('generate_image', { prompt: 'x' }, { rule: 'prompt', enforced: false }, r.deps)
+    assert.equal(out.text, 'made')
+    assert.equal(r.prompts.length, 1)
+    assert.equal(r.prompts[0]?.canAlwaysAllow, false)
+  })
+
+  it('a deny never reaches tools/call', async () => {
+    const r = recorder({ server: [], grants: ['generate_image'], answer: 'deny' })
+    const out = await callWithApproval('generate_image', { prompt: 'x' }, { rule: 'prompt', enforced: false }, r.deps)
+    assert.equal(out.text, DENIED_RESULT)
+    assert.equal(r.calls.length, 0)
+  })
+
+  it('also when it comes through call_tool', async () => {
+    const r = recorder({ server: [ok('made')], grants: ['generate_image'] })
+    await callWithApproval('call_tool', { name: 'generate_image', arguments: { prompt: 'x' } }, { rule: 'none', enforced: false }, r.deps)
+    assert.equal(r.prompts.length, 1)
+    assert.equal(r.prompts[0]?.tool, 'generate_image')
+  })
+})

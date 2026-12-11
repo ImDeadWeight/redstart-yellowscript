@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { ChatSession, RESUME_PROMPT, outputTail, recoveryLine, type SessionDeps } from './session.ts'
+import { ChatSession, RESUME_PROMPT, SAID_REPLAY_NOTE, outputTail, recoveryLine, type SessionDeps } from './session.ts'
 import { STAGNATION_OFF } from '../agent/loop.ts'
 import { applyHostMessage, initialViewState } from '../webview/view-model.ts'
 import { BackgroundProcesses } from '../tools/background-processes.ts'
@@ -12,6 +12,8 @@ import type { HostMessage } from './protocol.ts'
 import type { ChatCompletionRequest, NestClient, StreamHandlers, StreamResult } from '../nest/client.ts'
 import { NestHttpError } from '../nest/types.ts'
 import { createToolRegistry } from '../tools/registry.ts'
+import { RUN_LOG_HEADER, RUN_LOG_NOTE } from './run-log.ts'
+import { SAID_NOTE } from '../agent/note-ledger.ts'
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -230,10 +232,11 @@ describe('ChatSession — request construction', () => {
     h.respond(says('…ought'))
     await h.session.send('continue')
 
+    // And the next message is told it was stopped, so it is not taken for finished.
     assert.deepEqual(h.lastRequest.messages, [
       { role: 'user', content: 'one' },
       { role: 'assistant', content: 'half a th' },
-      { role: 'user', content: 'continue' },
+      { role: 'user', content: `${RUN_LOG_NOTE}\n${RUN_LOG_HEADER}\nit was stopped before it finished (before any tool ran); the rest was not done\n\ncontinue` },
     ])
   })
 
@@ -1040,8 +1043,9 @@ describe('ChatSession run log', () => {
     await s.send('what happened?')
     const last = requests.at(-1)!
     assert.deepEqual(assistantTexts(last), [])
-    assert.equal(userTexts(last)[1], `${NOTE}\n[What this run did]\ncreated half.js\n\nwhat happened?`)
-    assert.ok(!JSON.stringify(last.messages).includes('stream died'))
+    assert.match(userTexts(last)[1]!, /^.+\n\[What this run did\]\ncreated half\.js\nit ended early, before it finished \(the last step: .+\); the rest was not done\n\nwhat happened\?$/)
+    assert.ok(userTexts(last)[1]!.startsWith(NOTE))
+    assert.ok(!JSON.stringify(last.messages).includes('stream died'), 'the error itself is never replayed')
   })
 
   test("an earlier turn is replayed as its answer, without the narration between its calls", async () => {
@@ -1165,7 +1169,9 @@ describe('ChatSession interrupted runs', () => {
     const resumed = h.session.resumeInterrupted()!
     assert.deepEqual(resumed.processes, [{ command: 'npm run dev', cwd: workspace }])
     await resumed.sent
-    assert.equal(h.lastRequest.messages.at(-1)!.content, RESUME_PROMPT)
+    // After the note that the run was stopped partway.
+    assert.match(String(h.lastRequest.messages.at(-1)!.content), /it was stopped before it finished/)
+    assert.ok(String(h.lastRequest.messages.at(-1)!.content).endsWith(RESUME_PROMPT))
     assert.equal(h.session.state().interrupted, null)
   })
 
@@ -1198,5 +1204,136 @@ describe('ChatSession attachments', () => {
     const h = new Harness()
     await h.session.send('', undefined, [{ kind: 'file', path: 'a.js', content: 'x', lines: 1 }])
     assert.equal(h.requests.length, 1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+
+describe('ChatSession — a message sent while the task runs (steering)', () => {
+  const workspace = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-steer-')))
+  fs.writeFileSync(path.join(workspace, 'game.js'), 'let x = 1\n')
+  after(() => fs.rmSync(workspace, { recursive: true, force: true }))
+
+  const registry = () =>
+    createToolRegistry({
+      ripgrepPath: null,
+      diagnostics: () => [],
+      editorState: () => ({ activeFile: null, languageId: null, isDirty: false, cursor: null, selection: null, openFiles: [] }),
+    })
+
+  /** A step held open until `release()`, so the person can send meanwhile. */
+  function held(then: StreamScript) {
+    let release!: () => void
+    const open = new Promise<void>((r) => (release = r))
+    const script: StreamScript = async (req, handlers, signal) => {
+      await Promise.race([open, new Promise<void>((r) => signal?.addEventListener('abort', () => r(), { once: true }))])
+      if (signal?.aborted) return emptyResult({ aborted: true })
+      return then(req, handlers, signal)
+    }
+    return { script, release }
+  }
+
+  function session(scripts: StreamScript[]) {
+    const requests: ChatCompletionRequest[] = []
+    const emitted: HostMessage[] = []
+    let n = 0
+    const s = new ChatSession({
+      getClient: () => fakeClient((req, handlers, signal) => {
+        requests.push(structuredClone(req))
+        const script = scripts.shift()
+        if (!script) throw new Error('no script left')
+        return script(req, handlers, signal)
+      }),
+      conversationId: 'test',
+      onUnauthorized: () => {},
+      emit: (m) => void emitted.push(m),
+      newId: () => `id-${++n}`,
+      tools: () => registry(),
+      toolContext: () => ({ workspaceRoots: [workspace] }),
+      approveChange: async () => true,
+    })
+    return { s, requests, emitted }
+  }
+  const read = (): StreamScript => async () =>
+    emptyResult({ toolCalls: [{ index: 0, id: 'c-read', function: { name: 'ys_read_file', arguments: '{"path":"game.js"}' } }] })
+  const tick = () => new Promise((r) => setTimeout(r, 5))
+  const saidParts = (s: ChatSession) => (s.transcript.at(-1)?.parts ?? []).filter((p) => p.kind === 'said')
+
+  test('it joins the next request as the person\'s own message, and the run carries on', async () => {
+    const first = held(read())
+    const { s, requests, emitted } = session([first.script, says('Done, and checked y too.'), says('ok')])
+    const run = s.send('fix x')
+    await tick()
+    await s.send('also check y')
+    assert.deepEqual(saidParts(s), [{ kind: 'said', id: 'id-3', text: 'also check y', delivered: false }], 'shown in the turn, waiting')
+    first.release()
+    await run
+    assert.equal(requests.length, 2, 'one run, not a second turn')
+    const last = requests[1]!.messages.at(-1)!
+    assert.deepEqual(last, { role: 'user', content: `also check y\n\n${SAID_NOTE}` })
+    assert.equal(requests[1]!.messages.at(-2)!.role, 'tool', 'after the step it arrived at')
+    assert.deepEqual(saidParts(s), [{ kind: 'said', id: 'id-3', text: 'also check y', delivered: true }])
+    assert.deepEqual(emitted.filter((m) => m.type === 'turn/said').map((m) => (m as { state: string }).state), ['waiting', 'delivered'])
+
+    // A later turn still knows it was asked for, on the message it belonged to.
+    await s.send('thanks')
+    assert.equal(requests[2]!.messages[0]!.content, `fix x\n\n${SAID_REPLAY_NOTE}\nalso check y`)
+  })
+
+  test('sent while the final answer streams, it is sent next as an ordinary message', async () => {
+    const first = held(says('Here is the answer.'))
+    const { s, requests } = session([first.script, says('And about y: fine.')])
+    const run = s.send('explain x')
+    await tick()
+    await s.send('and y?')
+    first.release()
+    await run
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1]!.messages.at(-1)!.content, 'and y?')
+    assert.deepEqual((s.transcript[1]!.parts ?? []).filter((p) => p.kind === 'said'), [], 'taken out of the first turn')
+  })
+
+  test('Alt+Enter queues it for after the task, as before', async () => {
+    const first = held(read())
+    const { s, requests, emitted } = session([first.script, says('done'), says('next done')])
+    const run = s.send('fix x')
+    await tick()
+    await s.send('then do z', undefined, undefined, 'queue')
+    assert.equal(s.queued, 1)
+    assert.deepEqual(saidParts(s), [])
+    first.release()
+    await run
+    assert.equal(requests.length, 3)
+    assert.equal(requests[2]!.messages.at(-1)!.content, 'then do z')
+    assert.ok(emitted.some((m) => m.type === 'message' && m.message.pending))
+  })
+
+  test('Send now turns a queued prompt into a message for the running task', async () => {
+    const first = held(read())
+    const { s, requests, emitted } = session([first.script, says('done')])
+    const run = s.send('fix x')
+    await tick()
+    await s.send('also y', undefined, undefined, 'queue')
+    const queuedId = (emitted.findLast((m) => m.type === 'message') as { message: { id: string } }).message.id
+    assert.equal(s.steerQueued(queuedId), true)
+    assert.equal(s.queued, 0)
+    assert.ok(emitted.some((m) => m.type === 'message/removed' && m.id === queuedId))
+    first.release()
+    await run
+    assert.equal(requests.length, 2)
+    assert.match(String(requests[1]!.messages.at(-1)!.content), /^also y/)
+    assert.equal(s.steerQueued('gone'), false)
+  })
+
+  test('Stop gives back what the run never took, to the composer', async () => {
+    const first = held(read())
+    const { s, emitted } = session([first.script])
+    const run = s.send('fix x')
+    await tick()
+    await s.send('wait, not that file')
+    s.abort()
+    await run
+    assert.ok(emitted.some((m) => m.type === 'composerText' && m.text === 'wait, not that file'))
+    assert.deepEqual(saidParts(s), [])
   })
 })

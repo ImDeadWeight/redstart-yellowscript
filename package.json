@@ -3,7 +3,7 @@
   "displayName": "Redstart Yellowscript",
   "description": "Coding agent for a local Redstart Nest — zero-config discovery, Redstart login, workspace-aware tools.",
   "icon": "media/icon.png",
-  "version": "0.0.1",
+  "version": "0.1.0-alpha.0",
   "publisher": "redstart",
   "license": "UNLICENSED",
   "private": true,
@@ -200,7 +200,9 @@
         "redstartYellowscript.extraReadRoots": {
           "type": "array",
           "default": [],
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "markdownDescription": "Folders outside the workspace that the read tools and read-only commands may read (never write). Added by **Always for this folder** when the model asks to read outside the workspace."
         },
         "redstartYellowscript.commands.nonInteractive": {
@@ -211,7 +213,9 @@
         "redstartYellowscript.allowedCommands": {
           "type": "array",
           "default": [],
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "markdownDescription": "Command prefixes that run without asking in this workspace, e.g. `npm test` or `npx tsc`. An `&&` chain runs without asking when each part would; a pipe, `;`, `||` or redirect (`|`, `;`, `>`) always asks. Added by the **Always allow** button on a command prompt."
         },
         "redstartYellowscript.approvedWriteTools": {

@@ -991,6 +991,19 @@ describe('runAgentLoop — a run that is going nowhere', () => {
     assert.equal(result.content, phantom)
   })
 
+  test('a reply that says a change is done, with nothing written, is asked for again', async () => {
+    // Jetlag chat 3, 2026-12-09: "That's fixed now … The fix (`src/app.css`)"
+    // with no tool call; the bug was still there.
+    const claim = "That's fixed now — the drawer was positioned against the body.\n\n**The fix** (`src/app.css`): it uses display: none."
+    const client = scriptedStreamer([streamResult({ content: claim }), streamResult({ content: 'It was not changed yet; I can make the edit now.' })])
+    const notices: string[] = []
+    const result = await runAgentLoop({ client, request: baseRequest, tools: registry(), toolContext, handlers: { onNotice: (t) => notices.push(t) } })
+    assert.equal(client.requests.length, 2)
+    assert.match(String(client.requests[1]!.messages.at(-1)!.content), /it said a change was made, but nothing was written/)
+    assert.deepEqual(notices, ['Dropped a reply that said a change was made, with nothing written; asking again.'])
+    assert.equal(result.content, 'It was not changed yet; I can make the edit now.')
+  })
+
   test('a call written as text goes to the fallback parser, not the phantom check', async () => {
     fs.writeFileSync(path.join(base, 'page.txt'), 'old link\n')
     const text = 'Let me read it:\n\n<tool_call>\n{"name": "ys_read_file", "arguments": {"path": "page.txt"}}\n</tool_call>'

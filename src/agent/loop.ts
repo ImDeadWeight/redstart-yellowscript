@@ -559,11 +559,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
             // again. Only when the fallback parser has nothing to recover;
             // a call written as text is the core's to run, not a phantom.
             if (!watch.looping && !result.aborted && result.toolCalls.length === 0 && !turnSignal?.aborted && phantoms === 0) {
-              const reason = phantomCall(result.content, toolRuns.length > 0)
+              const reason = phantomCall(result.content, toolRuns.length > 0, toolRuns.some(wroteSomething))
               const parser = fallbackParser()
               if (reason && !(parser && parseToolCallsFromTurn(result.content, result.reasoning, parser).length > 0)) {
                 phantoms++
-                handlers.onNotice?.('Dropped a reply that described tool calls without making them; asking again.')
+                handlers.onNotice?.(
+                  reason === 'claimed-change'
+                    ? 'Dropped a reply that said a change was made, with nothing written; asking again.'
+                    : 'Dropped a reply that described tool calls without making them; asking again.',
+                )
                 pendingNote = phantomNote(reason)
                 acc.content = ''
                 acc.reasoning = ''
@@ -779,6 +783,14 @@ function nestToolKind(name: string): CallKind {
   if (/(^|_)(write|create|edit|update|delete|move|rename|replace|save)(_|$)/.test(name)) return 'write'
   if (/(^|_)(run|exec|execute|python|shell)(_|$)/.test(name)) return 'command'
   return 'other'
+}
+
+/** A call that changed something: an applied write here, or a Nest write
+ *  (an artifact, a notebook page) that did not fail. */
+function wroteSomething(run: ToolRun): boolean {
+  const effect = run.result.effect
+  if (effect?.kind === 'write') return effect.applied
+  return !run.result.isError && callKind(run.call.function.name, run.call.function.arguments) === 'write'
 }
 
 /** How a call went, for the monitor and the working state. */

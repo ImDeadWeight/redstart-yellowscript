@@ -12,6 +12,7 @@ import type { HostMessage } from './protocol.ts'
 import type { ChatCompletionRequest, NestClient, StreamHandlers, StreamResult } from '../nest/client.ts'
 import { NestHttpError } from '../nest/types.ts'
 import { createToolRegistry } from '../tools/registry.ts'
+import { RUN_LOG_HEADER, RUN_LOG_NOTE } from './run-log.ts'
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -230,10 +231,11 @@ describe('ChatSession — request construction', () => {
     h.respond(says('…ought'))
     await h.session.send('continue')
 
+    // And the next message is told it was stopped, so it is not taken for finished.
     assert.deepEqual(h.lastRequest.messages, [
       { role: 'user', content: 'one' },
       { role: 'assistant', content: 'half a th' },
-      { role: 'user', content: 'continue' },
+      { role: 'user', content: `${RUN_LOG_NOTE}\n${RUN_LOG_HEADER}\nit was stopped before it finished (before any tool ran); the rest was not done\n\ncontinue` },
     ])
   })
 
@@ -1040,8 +1042,9 @@ describe('ChatSession run log', () => {
     await s.send('what happened?')
     const last = requests.at(-1)!
     assert.deepEqual(assistantTexts(last), [])
-    assert.equal(userTexts(last)[1], `${NOTE}\n[What this run did]\ncreated half.js\n\nwhat happened?`)
-    assert.ok(!JSON.stringify(last.messages).includes('stream died'))
+    assert.match(userTexts(last)[1]!, /^.+\n\[What this run did\]\ncreated half\.js\nit ended early, before it finished \(the last step: .+\); the rest was not done\n\nwhat happened\?$/)
+    assert.ok(userTexts(last)[1]!.startsWith(NOTE))
+    assert.ok(!JSON.stringify(last.messages).includes('stream died'), 'the error itself is never replayed')
   })
 
   test("an earlier turn is replayed as its answer, without the narration between its calls", async () => {
@@ -1165,7 +1168,9 @@ describe('ChatSession interrupted runs', () => {
     const resumed = h.session.resumeInterrupted()!
     assert.deepEqual(resumed.processes, [{ command: 'npm run dev', cwd: workspace }])
     await resumed.sent
-    assert.equal(h.lastRequest.messages.at(-1)!.content, RESUME_PROMPT)
+    // After the note that the run was stopped partway.
+    assert.match(String(h.lastRequest.messages.at(-1)!.content), /it was stopped before it finished/)
+    assert.ok(String(h.lastRequest.messages.at(-1)!.content).endsWith(RESUME_PROMPT))
     assert.equal(h.session.state().interrupted, null)
   })
 

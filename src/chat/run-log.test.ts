@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { RUN_LOG_CAP, RUN_LOG_HEADER, collapsedRunLog, fileBaseline, formatRunLog, revertSteps, runLogLines, taskSummary } from './run-log.ts'
+import { RUN_LOG_CAP, RUN_LOG_HEADER, collapsedRunLog, fileBaseline, formatRunLog, revertSteps, runLogLines, taskSummary, unfinishedLine, withUnfinishedLine } from './run-log.ts'
 import type { ToolEffect } from '../tools/types.ts'
 
 const write = (files: [string, 'new' | 'changed' | 'deleted'][], applied = true): ToolEffect => ({
@@ -166,5 +166,30 @@ describe('the run log and stagnation recoveries', () => {
     assert.equal(lines.at(-1), 'stopped as stuck: Still the same error.')
     assert.equal(lines.filter((l) => l.includes('changed approach')).length, 0, 'only the last one')
     assert.deepEqual(runLogLines([effects[1]!]), ['changed approach: The same error came back 3 times.'])
+  })
+})
+
+describe('a run that did not finish', () => {
+  // Jetlag chat 3, 2026-12-08: stopped partway through, the run read as
+  // finished to the next message ("steps 1-5 are completed").
+  test('a stopped run says so, with where it was', () => {
+    assert.equal(unfinishedLine({ aborted: true }), 'it was stopped before it finished (before any tool ran); the rest was not done')
+    assert.equal(
+      unfinishedLine({ aborted: true, tools: [{ name: 'ys_check_page', status: 'running' }] }),
+      'it was stopped before it finished (in the middle of ys_check_page); the rest was not done',
+    )
+    assert.match(unfinishedLine({ aborted: true, tools: [{ name: 'ys_edit_file', status: 'done', summary: 'Edited src/app.css\n— applied' }] })!, /the last step: Edited src\/app\.css — applied\)/)
+  })
+  test('a failure says it ended early, never what the error was, and nothing when no tool ran', () => {
+    const line = unfinishedLine({ error: 'stream died', tools: [{ name: 'ys_write_file', status: 'done', summary: 'Wrote half.js' }] })!
+    assert.match(line, /^it ended early, before it finished/)
+    assert.ok(!line.includes('stream died'))
+    assert.equal(unfinishedLine({ error: 'stream died' }), null)
+    assert.equal(unfinishedLine({}), null, 'a finished run')
+  })
+  test('the line follows the log, or is a log of its own', () => {
+    assert.equal(withUnfinishedLine('[What this run did]\ncreated a.js', { aborted: true }), `[What this run did]\ncreated a.js\n${unfinishedLine({ aborted: true })}`)
+    assert.equal(withUnfinishedLine(null, { aborted: true }), `${RUN_LOG_HEADER}\n${unfinishedLine({ aborted: true })}`)
+    assert.equal(withUnfinishedLine(null, {}), null)
   })
 })

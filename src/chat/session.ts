@@ -39,7 +39,7 @@ import { parseArtifactLines } from '../agent/agent-core.ts'
 import { artifactCardsFrom, mergeCards } from './artifact-cards.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
 import type { ToolContext, ToolEffect } from '../tools/types.ts'
-import { FULL_LOGS_KEPT, RUN_LOG_NOTE, collapsedRunLog, formatRunLog } from './run-log.ts'
+import { FULL_LOGS_KEPT, RUN_LOG_NOTE, collapsedRunLog, formatRunLog, withUnfinishedLine } from './run-log.ts'
 import { withoutCopiedTail } from '../agent/phantom-call.ts'
 import { userContent } from './attachments.ts'
 import { appendPart } from './turn-parts.ts'
@@ -778,9 +778,11 @@ export class ChatSession {
     for (const message of this.messages) {
       if (message.role === 'assistant') {
         assistantIndex++
-        const log = message.run?.length
-          ? assistantIndex >= fullFrom ? formatRunLog(message.run) : collapsedRunLog(message.run)
-          : null
+        const full = assistantIndex >= fullFrom
+        let log = message.run?.length ? (full ? formatRunLog(message.run) : collapsedRunLog(message.run)) : null
+        // A run that was stopped or failed says so, so the next message does
+        // not take it for finished. Only while its log is shown in full.
+        if (full && !message.streaming) log = withUnfinishedLine(log, message)
         // What the run did is real even when the turn failed. It rides on
         // the next user message, never in the assistant's own words: a model
         // that sees the log as something it said writes one itself, and did,

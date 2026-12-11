@@ -3,7 +3,7 @@
   "displayName": "Redstart Yellowscript",
   "description": "Coding agent for a local Redstart Nest — zero-config discovery, Redstart login, workspace-aware tools.",
   "icon": "media/icon.png",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "publisher": "redstart",
   "license": "UNLICENSED",
   "private": true,

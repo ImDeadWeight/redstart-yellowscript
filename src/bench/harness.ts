@@ -295,12 +295,12 @@ export async function runTask(task: BenchTask, options: RunTaskOptions): Promise
           background: pending.background === true,
           packageJsonBeforeRun: (file) => before.get(file.toLowerCase()) ?? null,
         }))
-        if (tier.tier === 'C') {
+        if (tier.tier === 'C' || pending.script) {
           record.commandPrompts++
-          log(`  would ask: ${pending.command} (${tier.reason})`)
+          log(`  would ask: ${pending.command} (${pending.script ? 'a script, always asked' : tier.tier === 'C' ? tier.reason : ''})`)
         }
         if (pending.background) return startInBackground(processes, pending.command, pending.cwd)
-        const run = await runCommandLine({ command: pending.command, cwd: pending.cwd, ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}), signal: controller.signal })
+        const run = await runCommandLine({ command: pending.command, cwd: pending.cwd, ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}), ...(pending.stdin !== undefined ? { stdin: pending.stdin } : {}), signal: controller.signal })
         return { text: formatCommandRun(run), isError: runFailed(run), exitCode: run.exitCode }
       },
     },

@@ -60,6 +60,8 @@ export const YS_TOOL_JOBS: Readonly<Record<string, readonly string[]>> = {
   ys_replace: ['file.edit'],
   ys_delete_file: ['file.delete'],
   ys_view_image: ['image.view'],
+  // Runs code where the files are; Nest's run_python cannot see them.
+  ys_run_script: ['code.run'],
 }
 
 /** Every job the named local tools do. */

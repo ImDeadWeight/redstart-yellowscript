@@ -201,6 +201,10 @@ export interface PendingCommand {
   timeoutMs?: number
   /** Start it as a background process (ys_process start) instead of waiting. */
   background?: boolean
+  /** Written to the command's stdin (ys_run_script's code). */
+  stdin?: string
+  /** A ys_run_script script: always asks, shows its code, never "Always allow". */
+  script?: 'python' | 'node'
 }
 
 /** A file the model wants written, decoded to absolute paths and final content.

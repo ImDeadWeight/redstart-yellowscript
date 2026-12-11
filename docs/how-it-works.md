@@ -269,6 +269,7 @@ These checks are in the tool, so they apply under **Always allow edits** too.
 | Tool | What it does |
 |---|---|
 | `ys_run_command` | A shell command (cmd.exe on Windows, `/bin/sh` elsewhere). The result starts with its exit code. `timeout_s` up to 900. One-shot commands run with `CI=1` (`commands.nonInteractive`). |
+| `ys_run_script` | A short Python or Node script (`language`, `code`), fed on stdin to `python -` (`python3 -` off Windows) or `node -`, so there is no shell quoting and imports resolve from `cwd`. It asks every time and shows its code on the card; **Always allow** is never offered. Up to 20,000 characters. |
 | `ys_process` | Background commands (a dev server, a watcher): `start` waits up to 5s for the address it prints; `output` reads what it printed since; `stop` ends it and its process tree. All stop when the window closes. |
 
 Output streams into the **Yellowscript Commands** output channel. A command
@@ -353,7 +354,10 @@ are merged with the `ys_*` set and tagged **Nest**. Server-banned tools are
 greyed out and stripped server-side; Yellowscript never re-enables them.
 Nest's File System tools are left out, because they work on Nest's own
 folders, not the workspace: a call to one is answered with the `ys_` tool that
-does the job. An unknown tool name gets "did you mean …?".
+does the job. So is `run_python`: its sandbox is on the Nest and cannot see
+the workspace or a dev server on this machine, and `ys_run_script` does its
+job here. Both are matched by the job Nest declares (`_meta['redstart/job']`,
+`code.run` for scripts), not by name. An unknown tool name gets "did you mean …?".
 
 Each Nest tool carries an approval rule in its `_meta`: reads run, writes ask
 unless you chose **Always allow**, destructive tools ask every time. Nest

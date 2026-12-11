@@ -62,11 +62,14 @@ export interface CommandGateDeps {
  */
 export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand) => Promise<CommandOutcome | null> {
   return async (pending: PendingCommand, signal?: AbortSignal): Promise<CommandOutcome | null> => {
-    const tier = deps.classify?.(pending) ?? null
+    // A ys_run_script script is code: it asks every time, past every safe
+    // rule and allowed prefix ("python -" allowed would run anything).
+    const script = pending.script
+    const tier = script ? null : (deps.classify?.(pending) ?? null)
     // Tier A and B run without asking; the person's own prefixes come after,
     // except for a line that discards work, which asks every time.
     const safe = tier && tier.tier !== 'C' ? tier : null
-    const neverAlways = tier?.tier === 'C' ? tier.neverAlways : undefined
+    const neverAlways = script ? 'it runs a script' : tier?.tier === 'C' ? tier.neverAlways : undefined
     // In a chain whose other parts are safe (`cd app && npm install`), the
     // one part that asks is what "Always allow" is offered for and matched on.
     // Matched without `2>&1` / `2>nul`: "npx svelte-kit" allowed is that line
@@ -77,11 +80,12 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
       const prefix = neverAlways ? null : allowPrefixFor(asked)
       const choice = await deps.ask({
         kind: 'command',
-        title: pending.background ? 'Start a command in the background' : 'Run a command',
+        title: script ? `Run a ${script === 'node' ? 'Node' : 'Python'} script` : pending.background ? 'Start a command in the background' : 'Run a command',
         subject: pending.command,
-        detail:
-          (neverAlways ? `in ${pending.label}. Asked every time: ${neverAlways}.` : `in ${pending.label}`) +
-          (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : ''),
+        detail: script
+          ? `in ${pending.label}. Asked every time: ${neverAlways}.\n\n${pending.stdin ?? ''}`
+          : (neverAlways ? `in ${pending.label}. Asked every time: ${neverAlways}.` : `in ${pending.label}`) +
+            (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : ''),
         options: [
           { id: 'run', label: pending.background ? 'Start' : 'Run', kind: 'allow' },
           ...(prefix ? [{ id: 'always', label: `Always allow "${prefix}"`, kind: 'always' as const }] : []),
@@ -115,6 +119,7 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
       cwd: pending.cwd,
       ...(safe?.env ? { env: safe.env } : {}),
       ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}),
+      ...(pending.stdin !== undefined ? { stdin: pending.stdin } : {}),
       ...(deps.conversationId ? { chat: deps.conversationId } : {}),
       nonInteractive: deps.nonInteractive?.() !== false,
       // Stop ends the command, and everything it started.

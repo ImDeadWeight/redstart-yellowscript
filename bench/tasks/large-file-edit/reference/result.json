@@ -1,0 +1,14 @@
+{
+  "answer": "formatBytes now shows one decimal from MB up.",
+  "stopReason": "complete",
+  "questions": 0,
+  "calls": [
+    { "name": "ys_read_file", "args": "{\"path\":\"src/format.js\"}", "isError": false },
+    { "name": "ys_replace", "args": "{\"path\":\"src/format.js\"}", "isError": false },
+    { "name": "ys_replace", "args": "{\"path\":\"src/format.js\"}", "isError": false }
+  ],
+  "messages": [
+    { "calls": [{ "name": "ys_read_file", "args": "{\"path\":\"src/format.js\"}", "isError": false }, { "name": "ys_replace", "args": "{\"path\":\"src/format.js\"}", "isError": false }] },
+    { "calls": [{ "name": "ys_replace", "args": "{\"path\":\"src/format.js\"}", "isError": false }] }
+  ]
+}

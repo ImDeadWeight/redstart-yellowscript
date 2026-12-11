@@ -47,7 +47,7 @@ import { BackgroundProcesses, startInBackground } from '../tools/background-proc
 import { formatCommandRun, runCommandLine, runFailed } from '../tools/command-run.ts'
 import { findBrowser } from '../browser/cdp.ts'
 import type { PendingWrite } from '../tools/types.ts'
-import { classifyCommand } from '../tools/safe-commands.ts'
+import { decisionFor, decideCommand } from '../tools/command-rules.ts'
 import { nodeCommandContext } from '../tools/command-context.ts'
 import { createTsSymbolProvider } from './ts-symbols.ts'
 import { createHeadlessDiagnostics } from './headless-diagnostics.ts'
@@ -87,6 +87,9 @@ export interface BenchTask {
   /** A node_modules prepared once by `npm run bench:cache` (bench/.cache/<name>),
    *  copied into the run's workspace so it installs nothing from the network. */
   nodeModules?: string
+  /** Rules the person has allowed (allowedCommands), e.g. 'curl @local':
+   *  commandPrompts counts what still asks with them. */
+  allowedCommands?: string[]
   tags?: string[]
   /** Absolute path of the task's folder (set by loadTasks). */
   dir: string
@@ -287,17 +290,17 @@ export async function runTask(task: BenchTask, options: RunTaskOptions): Promise
         return true
       },
       command: () => async (pending) => {
-        const tier = classifyCommand(pending.command, nodeCommandContext({
-          cwd: pending.cwd,
+        const decision = decisionFor(pending, task.allowedCommands ?? [], (p, allowed) => decideCommand(p.command, nodeCommandContext({
+          cwd: p.cwd,
           roots: [workspace],
           builtInSafe: true,
           projectChecks: true,
-          background: pending.background === true,
+          background: p.background === true,
           packageJsonBeforeRun: (file) => before.get(file.toLowerCase()) ?? null,
-        }))
-        if (tier.tier === 'C' || pending.script) {
+        }), allowed))
+        if (decision.kind === 'ask') {
           record.commandPrompts++
-          log(`  would ask: ${pending.command} (${pending.script ? 'a script, always asked' : tier.tier === 'C' ? tier.reason : ''})`)
+          log(`  would ask: ${pending.command} (${decision.reason})`)
         }
         if (pending.background) return startInBackground(processes, pending.command, pending.cwd)
         const run = await runCommandLine({ command: pending.command, cwd: pending.cwd, ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}), ...(pending.stdin !== undefined ? { stdin: pending.stdin } : {}), signal: controller.signal })

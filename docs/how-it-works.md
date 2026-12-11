@@ -239,7 +239,7 @@ them out by the same job, not by a list of names.
 | Tool | What it does |
 |---|---|
 | `ys_replace` | Replace exact text (`old_string` → `new_string`): the edit local models get right. |
-| `ys_write_file` | Write a whole file. |
+| `ys_write_file` | Write a whole file. An overwrite is checked against the file it replaces (below). |
 | `ys_edit_file` | Edit by unified diff. Only with `tools.unifiedDiff`: small models get diffs wrong. |
 | `ys_delete_file` | Delete a file. Always asks. |
 | `ys_move_file` | Move or rename a file. |
@@ -247,6 +247,22 @@ them out by the same job, not by a list of names.
 
 An applied write's result ends with the errors and warnings the language
 server now reports in the files it wrote.
+
+`ys_write_file` over an existing file (`src/tools/overwrite-check.ts`):
+
+- **Refused when the new content ends with something still open:** a
+  `<script>` or `<style>` block, a Svelte `{#if}`/`{#each}`, a tag, or a
+  bracket in JS, TS, JSON or CSS (strings, comments and regex literals are
+  skipped). This covers a model that sends only the start of a file. The check
+  runs only when the old file passed the same check, so a file that was
+  already unbalanced never blocks.
+- **Refused when a file of 40 or more lines would drop below half its
+  lines,** unless the call sends `"shrink": true`. The refusal says so.
+- An overwrite that loses half its lines or more says so on the approval
+  card. One that kept most of the old lines tells the model `ys_replace`
+  would have been cheaper.
+
+These checks are in the tool, so they apply under **Always allow edits** too.
 
 ### Commands
 
@@ -358,6 +374,13 @@ it pauses the chat model for everyone while it draws. The logic is in
   file write) delays it; it does not interrupt the model.
 - **Alt+Enter, Send now and the mid-run bubble have not been clicked in a
   real VS Code window yet**, only rendered through the view-model tests.
+- **The overwrite check reads brackets and component blocks, not the
+  language.** A file that ends open in a way the scanners don't know (Python,
+  Markdown, an HTML element left unclosed) still goes to the card. A misread
+  usually means a missed cut, but a regex literal right after a `}` (taken
+  for a division) or a template string nested inside another could refuse a
+  whole file; `ys_replace` still edits it. On 2,450 files from Yellowscript
+  and Nest it flagged none.
 - **The claimed-change check is wording.** It catches "that's fixed now",
   "I've updated …" and "**The fix** (`file`)" when nothing was written; other
   phrasings get through.

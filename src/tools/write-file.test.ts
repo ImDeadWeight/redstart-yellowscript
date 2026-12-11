@@ -168,6 +168,56 @@ describe('ys_write_file', () => {
     assert.equal(result.isError, true)
     assert.equal(result.pendingWrite, undefined)
   })
+
+  // overwrite-check.ts: an overwrite is checked against the file it replaces.
+  const component = '<script lang="ts">\nimport { a } from "./a";\n</script>\n\n<div>{a}</div>\n'
+  const longFile = Array.from({ length: 40 }, (_, i) => `export const v${i} = ${i}`).join('\n') + '\n'
+
+  it('refuses an overwrite that ends cut off, and leaves the file alone', async () => {
+    const file = path.join(work, 'Map.svelte')
+    fs.writeFileSync(file, component)
+    const tool = createWriteFileTool(nodeWriteFs)
+    const result = await tool.execute({ path: 'Map.svelte', content: '<script lang="ts">\nimport { a } from "./a";' }, ctx)
+    assert.equal(result.isError, true)
+    assert.equal(result.pendingWrite, undefined)
+    assert.match(result.content, /^Not written: .*<script> block still open.*ys_replace/s)
+    assert.equal(fs.readFileSync(file, 'utf8'), component)
+  })
+
+  it('refuses a cut-off overwrite even with shrink: true', async () => {
+    fs.writeFileSync(path.join(work, 'Map2.svelte'), component)
+    const tool = createWriteFileTool(nodeWriteFs)
+    const result = await tool.execute({ path: 'Map2.svelte', content: '<script lang="ts">', shrink: true }, ctx)
+    assert.equal(result.isError, true)
+  })
+
+  it('never checks a new file', async () => {
+    const tool = createWriteFileTool(nodeWriteFs)
+    const result = await tool.execute({ path: 'Fresh.svelte', content: '<script lang="ts">' }, ctx)
+    assert.equal(result.isError, false)
+  })
+
+  it('refuses a big shrink unless the call says shrink: true', async () => {
+    fs.writeFileSync(path.join(work, 'long.ts'), longFile)
+    const tool = createWriteFileTool(nodeWriteFs)
+    const short = 'export const v0 = 0\n'
+    const refused = await tool.execute({ path: 'long.ts', content: short }, ctx)
+    assert.equal(refused.isError, true)
+    assert.match(refused.content, /40 lines with 1\b.*"shrink": true/s)
+
+    const meant = await tool.execute({ path: 'long.ts', content: short, shrink: true }, ctx)
+    assert.equal(meant.isError, false)
+    assert.equal(meant.pendingWrite!.changes[0]!.warning, 'Replaces 40 lines with 1.')
+  })
+
+  it('notes an overwrite that was really an edit', async () => {
+    fs.writeFileSync(path.join(work, 'edit.ts'), longFile)
+    const tool = createWriteFileTool(nodeWriteFs)
+    const result = await tool.execute({ path: 'edit.ts', content: longFile.replace('v3 = 3', 'v3 = 33') }, ctx)
+    assert.equal(result.isError, false)
+    assert.match(result.content, /39 of its 40 non-blank lines were unchanged: next time, ys_replace/)
+    assert.equal(result.pendingWrite!.changes[0]!.warning, undefined)
+  })
 })
 
 void mirror

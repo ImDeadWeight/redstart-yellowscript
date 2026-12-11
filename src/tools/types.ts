@@ -229,6 +229,9 @@ export interface FileChangePreview {
   after: string
   /** A short unified diff for the review UI. */
   diff: string
+  /** Shown on the approval card, e.g. an overwrite that loses half the file
+   *  (overwrite-check.ts `shrinkWarning`). */
+  warning?: string
 }
 
 export interface Tool {

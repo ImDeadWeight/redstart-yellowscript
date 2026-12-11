@@ -250,6 +250,19 @@ describe('each choice on the card', () => {
     assert.equal(card.detail, 'Always asked: it changes the scripts npm runs.')
     assert.deepEqual(card.options.map((o) => o.id), ['apply', 'reject'])
   })
+
+  test('a file\'s warning (an overwrite losing half of it) is on the card, after the always-asked reason', async () => {
+    const ws = workspace()
+    put(path.join(ws, 'package.json'), '{"scripts":{}}')
+    put(path.join(ws, 'b.ts'), 'x\n'.repeat(10))
+    const h = harness({ ws })
+    h.answers.push('apply')
+    await h.gate({
+      ...write('two files', change(ws, 'package.json', '{"scripts":{"t":"x"}}'), { ...change(ws, 'b.ts', 'x\n'), warning: 'Replaces 10 lines with 1.' }),
+      alwaysAsk: 'it changes the scripts npm runs',
+    })
+    assert.equal(h.asked[0]!.detail, 'Always asked: it changes the scripts npm runs.\nb.ts: Replaces 10 lines with 1.')
+  })
 })
 
 describe('when something fails', () => {

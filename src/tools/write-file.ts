@@ -32,8 +32,10 @@ import * as fs from 'node:fs'
 
 import { noteSeen } from './read-ledger.ts'
 
+import { cutOffProblem, isBigShrink, shrinkWarning, unchangedNote } from './overwrite-check.ts'
 import {
   assertWorkspaceToolName,
+  boolArg,
   stringArg,
   toolError,
   toolOk,
@@ -71,7 +73,7 @@ export const nodeWriteFs: WriteFs = {
 /** Build a single-file preview (with a unified-diff string) from a FileChange. */
 export function previewOf(change: FileChange, roots: readonly string[]): FileChangePreview {
   const label = describeWorkspacePath(roots, change.absolutePath)
-  return {
+  const preview: FileChangePreview = {
     path: label,
     absolutePath: change.absolutePath,
     isNew: change.isNew,
@@ -80,6 +82,9 @@ export function previewOf(change: FileChange, roots: readonly string[]): FileCha
     after: change.after,
     diff: unifiedDiffFor(change, label),
   }
+  const warning = change.isNew || change.isDeleted ? null : shrinkWarning(change.before, change.after)
+  if (warning) preview.warning = warning
+  return preview
 }
 
 /** A compact unified diff of one change, for the review UI. */
@@ -215,6 +220,9 @@ export function createWriteFileTool(fs: WriteFs): Tool {
         properties: {
           path: { type: 'string', description: 'Workspace-relative, e.g. "src/index.ts".' },
           content: { type: 'string', description: 'The complete file.' },
+          // No description: the tool-list budget (registry.test.ts) is tight,
+          // and the refusal that needs it says when to send it.
+          shrink: { type: 'boolean' },
         },
         required: ['path', 'content'],
         additionalProperties: false,
@@ -244,6 +252,29 @@ export function createWriteFileTool(fs: WriteFs): Tool {
 
       const isNew = !fs.exists(absolute)
       const before = isNew ? '' : fs.read(absolute)
+      const shown = describeWorkspacePath(context.workspaceRoots, absolute)
+
+      // An overwrite is checked against the file it replaces (overwrite-check.ts).
+      if (!isNew) {
+        const open = cutOffProblem(absolute, before, content)
+        if (open) {
+          return toolError(
+            `Not written: this content ends with ${open} still open, and ${shown} closes everything now, ` +
+              'so the content is cut off or something in it is never closed. The file is unchanged. ' +
+              'Send the whole file again, complete, or change part of it with ys_replace.',
+            `ys_write_file — refused, cut off (${open})`,
+          )
+        }
+        const shrink = isBigShrink(before, content)
+        if (shrink && boolArg(args, 'shrink') !== true) {
+          return toolError(
+            `Not written: this would replace ${shown}'s ${shrink.from} lines with ${shrink.to}. The file is unchanged. ` +
+              'If it is meant to get that much shorter, send the same call with "shrink": true. ' +
+              'To change part of it, use ys_replace.',
+            `ys_write_file — refused, ${shrink.from} → ${shrink.to} lines`,
+          )
+        }
+      }
 
       const change: FileChange = {
         relativePath: requested,
@@ -258,10 +289,11 @@ export function createWriteFileTool(fs: WriteFs): Tool {
       // The model wrote it, so it knows this version (read-ledger.ts).
       noteSeen(context, absolute, content)
 
+      const note = isNew ? null : unchangedNote(before, content)
       const body =
-        `Proposed write (pending review): ${isNew ? 'CREATE' : 'REPLACE'} ` +
-        `${describeWorkspacePath(context.workspaceRoots, absolute)}.\n` +
-        `The file is staged for your review and will be written only after you approve the diff.`
+        `Proposed write (pending review): ${isNew ? 'CREATE' : 'REPLACE'} ${shown}.\n` +
+        `The file is staged for your review and will be written only after you approve the diff.` +
+        (note ? `\n${note}` : '')
 
       return toolOk(
         body,

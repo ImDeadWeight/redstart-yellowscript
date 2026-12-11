@@ -1,0 +1,185 @@
+{
+  "exported": "2026-12-04",
+  "items": [
+    {
+      "id": 1,
+      "name": "stove",
+      "price": 189,
+      "stock": 3
+    },
+    {
+      "id": 2,
+      "name": "tent",
+      "price": 46,
+      "stock": 7
+    },
+    {
+      "id": 3,
+      "name": "lantern",
+      "price": 83,
+      "stock": 3
+    },
+    {
+      "id": 4,
+      "name": "mug",
+      "price": 120,
+      "stock": 10
+    },
+    {
+      "id": 5,
+      "name": "headlamp",
+      "price": 42.5,
+      "stock": 6
+    },
+    {
+      "id": 6,
+      "name": "sleeping bag",
+      "price": 81,
+      "stock": 2
+    },
+    {
+      "id": 7,
+      "name": "pad",
+      "price": 118,
+      "stock": 9
+    },
+    {
+      "id": 8,
+      "name": "tarp",
+      "price": 42,
+      "stock": 5
+    },
+    {
+      "id": 9,
+      "name": "rope",
+      "price": 79,
+      "stock": 1
+    },
+    {
+      "id": 10,
+      "name": "stakes",
+      "price": 116,
+      "stock": 8
+    },
+    {
+      "id": 11,
+      "name": "filter",
+      "price": 40,
+      "stock": 4
+    },
+    {
+      "id": 12,
+      "name": "bottle",
+      "price": 77,
+      "stock": 0
+    },
+    {
+      "id": 13,
+      "name": "pot",
+      "price": 114,
+      "stock": 7
+    },
+    {
+      "id": 14,
+      "name": "pan",
+      "price": 38,
+      "stock": 3
+    },
+    {
+      "id": 15,
+      "name": "spork",
+      "price": 75,
+      "stock": 10
+    },
+    {
+      "id": 16,
+      "name": "knife",
+      "price": 112,
+      "stock": 6
+    },
+    {
+      "id": 17,
+      "name": "compass",
+      "price": 36,
+      "stock": 2
+    },
+    {
+      "id": 18,
+      "name": "map case",
+      "price": 73,
+      "stock": 9
+    },
+    {
+      "id": 19,
+      "name": "first aid kit",
+      "price": 110,
+      "stock": 5
+    },
+    {
+      "id": 20,
+      "name": "gloves",
+      "price": 34,
+      "stock": 1
+    },
+    {
+      "id": 21,
+      "name": "beanie",
+      "price": 71,
+      "stock": 8
+    },
+    {
+      "id": 22,
+      "name": "rain jacket",
+      "price": 108,
+      "stock": 4
+    },
+    {
+      "id": 23,
+      "name": "fleece",
+      "price": 32,
+      "stock": 0
+    },
+    {
+      "id": 24,
+      "name": "socks",
+      "price": 69,
+      "stock": 7
+    },
+    {
+      "id": 25,
+      "name": "gaiters",
+      "price": 106,
+      "stock": 3
+    },
+    {
+      "id": 26,
+      "name": "poles",
+      "price": 30,
+      "stock": 10
+    },
+    {
+      "id": 27,
+      "name": "pack",
+      "price": 67,
+      "stock": 6
+    },
+    {
+      "id": 28,
+      "name": "dry bag",
+      "price": 104,
+      "stock": 2
+    },
+    {
+      "id": 29,
+      "name": "hammock",
+      "price": 28,
+      "stock": 9
+    },
+    {
+      "id": 30,
+      "name": "chair",
+      "price": 65,
+      "stock": 5
+    }
+  ]
+}

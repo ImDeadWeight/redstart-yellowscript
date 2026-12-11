@@ -34,6 +34,7 @@ import { createDiagnosticsTool, type DiagnosticsProvider } from './diagnostics.t
 import { createEditorContextTool, type EditorStateProvider } from './editor-context.ts'
 import { createEditFileTool, createWriteFileTool, nodeWriteFs, type WriteFs } from './write-file.ts'
 import { runCommandTool } from './run-command.ts'
+import { runScriptTool } from './run-script.ts'
 import { createDeleteFileTool, createMoveFileTool, createReplaceTool } from './file-ops.ts'
 import { createProcessTool, legacyProcessCall } from './process-tools.ts'
 import { repairJson, type RepairKind } from './argument-repair.ts'
@@ -114,6 +115,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     createMoveFileTool(writeFs),
     createNoteTool(writeFs),
     runCommandTool,
+    runScriptTool,
     ...(options.processes
       ? [createProcessTool(options.processes)]
       : []),

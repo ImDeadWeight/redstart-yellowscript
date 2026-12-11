@@ -239,7 +239,7 @@ them out by the same job, not by a list of names.
 | Tool | What it does |
 |---|---|
 | `ys_replace` | Replace exact text (`old_string` → `new_string`): the edit local models get right. |
-| `ys_write_file` | Write a whole file. |
+| `ys_write_file` | Write a whole file. An overwrite is checked against the file it replaces (below). |
 | `ys_edit_file` | Edit by unified diff. Only with `tools.unifiedDiff`: small models get diffs wrong. |
 | `ys_delete_file` | Delete a file. Always asks. |
 | `ys_move_file` | Move or rename a file. |
@@ -248,11 +248,28 @@ them out by the same job, not by a list of names.
 An applied write's result ends with the errors and warnings the language
 server now reports in the files it wrote.
 
+`ys_write_file` over an existing file (`src/tools/overwrite-check.ts`):
+
+- **Refused when the new content ends with something still open:** a
+  `<script>` or `<style>` block, a Svelte `{#if}`/`{#each}`, a tag, or a
+  bracket in JS, TS, JSON or CSS (strings, comments and regex literals are
+  skipped). This covers a model that sends only the start of a file. The check
+  runs only when the old file passed the same check, so a file that was
+  already unbalanced never blocks.
+- **Refused when a file of 40 or more lines would drop below half its
+  lines,** unless the call sends `"shrink": true`. The refusal says so.
+- An overwrite that loses half its lines or more says so on the approval
+  card. One that kept most of the old lines tells the model `ys_replace`
+  would have been cheaper.
+
+These checks are in the tool, so they apply under **Always allow edits** too.
+
 ### Commands
 
 | Tool | What it does |
 |---|---|
 | `ys_run_command` | A shell command (cmd.exe on Windows, `/bin/sh` elsewhere). The result starts with its exit code. `timeout_s` up to 900. One-shot commands run with `CI=1` (`commands.nonInteractive`). |
+| `ys_run_script` | A short Python or Node script (`language`, `code`), fed on stdin to `python -` (`python3 -` off Windows) or `node -`, so there is no shell quoting and imports resolve from `cwd`. It asks every time and shows its code on the card; **Always allow** is never offered. Up to 20,000 characters. |
 | `ys_process` | Background commands (a dev server, a watcher): `start` waits up to 5s for the address it prints; `output` reads what it printed since; `stop` ends it and its process tree. All stop when the window closes. |
 
 Output streams into the **Yellowscript Commands** output channel. A command
@@ -267,21 +284,35 @@ projects to pass as `cwd`.
   workspace files (`dir`, `type`, `findstr`, `ls`, `cat`, `grep`, `rg`,
   `find` without `-exec` or `-delete`), versions, package facts (`npm ls`,
   `npm view`), read-only git (`status`, `diff`, `log`, `show`, `blame`), and
-  `node --check`. Git runs with hooks, fsmonitor, external diffs and the
-  pager turned off.
+  `node --check`, and `echo`. Git runs with hooks, fsmonitor, external diffs
+  and the pager turned off.
 - **The project's own checks** (`commands.autoRunProjectChecks`): its `test`,
   `build`, `lint`, `typecheck`, `check` and `format:check` scripts (unless
   this run changed them), a `dev`, `start`, `serve` or `preview` script in
   the background, locally installed `vitest run`, `jest`, `eslint`,
   `prettier --check` and `playwright test`, and `pytest`, `ruff check`,
   `mypy`, `cargo` and `go` checks.
-- **A prefix you allowed** (`allowedCommands`), added by **Always allow**.
-- **An `&&` chain** whose every part would run on its own; a leading `cd`
-  into a workspace folder moves where the rest is judged from. When exactly
-  one part asks, **Always allow** is offered for that part. `2>&1` and
-  `2>nul` are ignored when a line is judged.
+- **A rule you allowed** (`allowedCommands`), added by **Always allow**:
+  either a command prefix, or a curl rule. `curl @local` lets curl read from
+  `localhost`, `127.0.0.1` or `[::1]` on any port; `curl @host:<name>` lets
+  it GET or HEAD from exactly that host. A curl rule covers only flags it
+  knows: `-o` and a trailing `> file` must land in a writable workspace file
+  (or `NUL`, `/dev/null`), `-b`/`-c` cookie files likewise, and a body
+  (`-d`, `-F`, `--data*`, `--json`) or a method other than GET/HEAD is
+  allowed against this machine only. A body read from a file (`@file`,
+  `=<file`), `-T`, `-K` and any flag the rule doesn't know always ask.
+  Always allow on a curl line offers the curl rule rather than the exact
+  line.
+- **A compound line** whose every part would run on its own. Parts are split
+  on `&&`, `||`, `|`, and `&` (Windows) or `;` (elsewhere); a leading `cd`
+  into a workspace folder moves where the rest is judged from (across `&&`,
+  `&` and `;`, not `||` or a pipe). When parts ask, **Always allow** offers a
+  rule for each one, and the card names them all. `2>&1`, `1>&2` and
+  redirects to `NUL`, `/dev/null` or `$null` are ignored when a line is
+  judged.
 
-Everything else asks: a pipe, `;`, `||`, a redirect, a variable
+Everything else asks: a subshell, a second line, a POSIX background `&`, a
+redirect into a file, `<`, an operator inside quotes, a variable
 (`$HOME`, `%USERPROFILE%`, `~`), a path outside the workspace, inside
 `.git`, or a secrets file, or a search of a folder that holds one. Paths are
 judged where they really lead: a symlink or junction in the workspace that
@@ -337,7 +368,10 @@ are merged with the `ys_*` set and tagged **Nest**. Server-banned tools are
 greyed out and stripped server-side; Yellowscript never re-enables them.
 Nest's File System tools are left out, because they work on Nest's own
 folders, not the workspace: a call to one is answered with the `ys_` tool that
-does the job. An unknown tool name gets "did you mean …?".
+does the job. So is `run_python`: its sandbox is on the Nest and cannot see
+the workspace or a dev server on this machine, and `ys_run_script` does its
+job here. Both are matched by the job Nest declares (`_meta['redstart/job']`,
+`code.run` for scripts), not by name. An unknown tool name gets "did you mean …?".
 
 Each Nest tool carries an approval rule in its `_meta`: reads run, writes ask
 unless you chose **Always allow**, destructive tools ask every time. Nest
@@ -358,6 +392,20 @@ it pauses the chat model for everyone while it draws. The logic is in
   file write) delays it; it does not interrupt the model.
 - **Alt+Enter, Send now and the mid-run bubble have not been clicked in a
   real VS Code window yet**, only rendered through the view-model tests.
+- **The overwrite check reads brackets and component blocks, not the
+  language.** A file that ends open in a way the scanners don't know (Python,
+  Markdown, an HTML element left unclosed) still goes to the card. A misread
+  usually means a missed cut, but a regex literal right after a `}` (taken
+  for a division) or a template string nested inside another could refuse a
+  whole file; `ys_replace` still edits it. On 2,450 files from Yellowscript
+  and Nest it flagged none.
+- **Commands run with your rights, not in a sandbox.** The rules decide what
+  asks; nothing stops a command once it runs. A redirect into a file asks
+  unless it is a curl rule's own trailing `> file`.
+- **Piping into another program asks.** `| more`, `| findstr`, `| python -c`
+  are judged part by part, and `python -c`, `npx --yes` and `timeout` are on
+  no list, so a line with one asks; in the Jetlag transcripts that was 5 of 46
+  curl lines.
 - **The claimed-change check is wording.** It catches "that's fixed now",
   "I've updated …" and "**The fix** (`file`)" when nothing was written; other
   phrasings get through.

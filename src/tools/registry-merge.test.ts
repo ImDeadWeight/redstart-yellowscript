@@ -105,6 +105,7 @@ describe('mergeNestTools', () => {
   const NEST_JOBS: Record<string, string> = {
     read_file: 'file.read', list_files: 'file.list', search_files: 'file.search', write_file: 'file.write',
     edit_file: 'file.edit', create_directory: 'file.mkdir', delete_file: 'file.delete', view_image: 'image.view',
+    run_python: 'code.run',
   }
   const withJob = (name: string): NestToolRef => ({ ...nestTool(name), meta: { [JOB_META_KEY]: NEST_JOBS[name] } })
 
@@ -127,6 +128,17 @@ describe('mergeNestTools', () => {
     const merged = mergeNestTools(withoutImages, [withJob('view_image'), withJob('read_file')])
     assert.ok(merged.names.includes('view_image'), 'view_image hidden with no ys_ tool for its job')
     assert.ok(!merged.names.includes('read_file'))
+  })
+
+  it('keeps run_python when ys_run_script is withheld: its sandbox is then the only runner', () => {
+    const noScripts = createToolRegistry({
+      ripgrepPath: null,
+      diagnostics: () => [],
+      editorState: () => ({ openFiles: [], activeFile: null, languageId: null, isDirty: false, cursor: null, selection: null }),
+      withhold: ['ys_run_script'],
+    })
+    assert.ok(mergeNestTools(noScripts, [withJob('run_python')]).names.includes('run_python'))
+    assert.ok(!mergeNestTools(local, [withJob('run_python')]).names.includes('run_python'))
   })
 
   it("declares the jobs Nest's registry declares for Yellowscript, for tools that exist here", () => {

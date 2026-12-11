@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { classifyCommand, endsProcesses, pidsIn, redactUrlCredentials, splitWords, withoutStderrRedirects, type CommandContext } from './safe-commands.ts'
+import { classifyCommand, endsProcesses, pidsIn, redactUrlCredentials, splitLine, splitWords, withoutStderrRedirects, type CommandContext } from './safe-commands.ts'
 
 const root = path.join(os.tmpdir(), 'ys-safe-ws')
 const sibling = path.join(os.tmpdir(), 'ys-safe-sibling')
@@ -281,7 +281,7 @@ test('a line that ends processes always asks, and never offers Always', () => {
   assert.deepEqual(pidsIn('taskkill /pid 20092 /pid 8080 /T /F'), [20092, 8080])
 })
 
-describe('&& chains, part by part', () => {
+describe('compound lines, part by part', () => {
   /** A context that can move: `at` keeps everything but the folder. */
   const moving = (over: Partial<CommandContext> = {}): CommandContext => {
     const base = ctx(over)
@@ -306,21 +306,58 @@ describe('&& chains, part by part', () => {
     assert.equal(classify('cat a && rm b').tier, 'C')
     // Without a context that can move, a chain that changes folder asks.
     assert.equal(classifyCommand('cd app && ls', ctx()).tier, 'C')
-    // Only &&: a pipe or a redirect anywhere still asks, quotes or not.
-    for (const line of ['cd app && ls | sh', 'cd app && ls > out.txt', 'cd app; ls', 'cd app || ls']) assert.equal(classify(line).tier, 'C', line)
-    // && inside quotes is not split on, and the line is not judged part by part: it asks.
+    // A part that pipes into a program, or redirects into a file, asks; a cd
+    // joined by || or a pipe does not carry, so it asks.
+    for (const line of ['cd app && ls | sh', 'cd app && ls > out.txt', 'cd app || ls', 'cd app | ls']) assert.equal(classify(line).tier, 'C', line)
+    // ; on POSIX runs one after the other, like &&.
+    assert.equal(classify('cd app; ls').tier, 'A')
+    // && inside quotes is not split on: the line is one part, and it asks.
     assert.equal(classify('echo "a && b"').tier, 'C')
   })
 
-  test('one part that asks is named, so "Always allow" can be offered for it alone', () => {
+  test('the parts that ask are named, each with the folder it runs in', () => {
     const install = classify('cd app && npm install')
-    assert.ok(install.tier === 'C' && install.asks === 'npm install', JSON.stringify(install))
-    // Two parts that ask: the whole line asks, and nothing is named.
+    assert.ok(install.tier === 'C', JSON.stringify(install))
+    assert.deepEqual(install.asks, [{ part: 'npm install', cwd: path.join(root, 'app') }])
+    // Two parts that ask: both named, so the person's rules can cover both.
     const two = classify('cd app && npm install && node build.js')
-    assert.ok(two.tier === 'C' && two.asks === undefined, JSON.stringify(two))
+    assert.ok(two.tier === 'C', JSON.stringify(two))
+    assert.deepEqual(two.asks?.map((a) => a.part), ['npm install', 'node build.js'])
     // A part that discards work keeps its "asked every time".
     const discard = classify('cd app && git reset --hard')
     assert.ok(discard.tier === 'C' && discard.neverAlways && discard.asks === undefined, JSON.stringify(discard))
+  })
+})
+
+describe('splitLine', () => {
+  test('splits outside quotes on &&, ||, |, and & on Windows or ; elsewhere', () => {
+    assert.deepEqual(splitLine('a && b || c | d', 'linux'), [
+      { text: 'a', joinedBy: null }, { text: 'b', joinedBy: '&&' }, { text: 'c', joinedBy: '||' }, { text: 'd', joinedBy: '|' },
+    ])
+    assert.deepEqual(splitLine('curl -s x & findstr "a & b"', 'win32')?.map((p) => [p.text, p.joinedBy]), [['curl -s x', null], ['findstr "a & b"', '&']])
+    assert.deepEqual(splitLine('a; b', 'linux')?.map((p) => p.joinedBy), [null, ';'])
+    // cmd.exe does not separate on ;.
+    assert.equal(splitLine('a; b', 'win32')?.length, 1)
+  })
+
+  test('refuses what it cannot split safely', () => {
+    assert.equal(splitLine('sleep 5 & rm x', 'linux'), null, 'a POSIX background job')
+    assert.equal(splitLine('a && $(b)', 'linux'), null)
+    assert.equal(splitLine('a && `b`', 'linux'), null)
+    assert.equal(splitLine('a\nb', 'linux'), null)
+    assert.equal(splitLine('a && "b', 'linux'), null)
+    assert.equal(splitLine('a && && b', 'linux'), null)
+    // A redirect's & stays in its part.
+    assert.deepEqual(splitLine('a 1>&2 && b', 'linux')?.map((p) => p.text), ['a 1>&2', 'b'])
+  })
+
+  test('Windows lines the model writes: & chains and pipes into findstr run unasked when each part is safe', () => {
+    const win = (line: string) => classifyCommand(line, ctx({ platform: 'win32', shadowsProgram: () => false }))
+    assert.equal(win('dir & type package.json').tier, 'A')
+    assert.equal(win('type package.json | findstr version').tier, 'A')
+    // `> NUL` and `2>NUL` drop output; they do not make a line ask.
+    assert.equal(win('dir > NUL 2>NUL & type package.json').tier, 'A')
+    assert.equal(win('dir > out.txt').tier, 'C')
   })
 })
 
@@ -338,9 +375,12 @@ describe('stderr redirects change nothing about a line (2026-11-24)', () => {
     assert.equal(withoutStderrRedirects('git status 2>$null && npm test 2>&1'), 'git status && npm test')
     assert.equal(withoutStderrRedirects('grep "a 2>&1 b" src'), 'grep "a 2>&1 b" src')
   })
-  test('a redirect into a file, or of stdout, stays', () => {
+  test('a redirect into a file stays; stdout dropped to nul goes too (2026-12-08: curl … > NUL)', () => {
     assert.equal(withoutStderrRedirects('npm test 2>err.txt'), 'npm test 2>err.txt')
-    assert.equal(withoutStderrRedirects('npm test >nul 2>&1'), 'npm test >nul')
+    assert.equal(withoutStderrRedirects('npm test > out.txt'), 'npm test > out.txt')
+    assert.equal(withoutStderrRedirects('npm test >nul 2>&1'), 'npm test')
+    assert.equal(withoutStderrRedirects('curl -s x > NUL & dir'), 'curl -s x & dir')
+    assert.equal(withoutStderrRedirects('ls >> /dev/null; ls 1>&2'), 'ls ; ls')
   })
   test('a safe line is still safe with them', () => {
     assert.equal(tier('npx vitest run 2>&1'), 'B')

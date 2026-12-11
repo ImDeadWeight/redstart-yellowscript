@@ -1,0 +1,8 @@
+{
+  "title": "Compare a local API's live data with an export on disk",
+  "prompt": "`node server.js` runs our stock service on http://localhost:4319 (GET /api/items). data/items.json is last week's export. Start the service in the background, then tell me: which items differ between the export and what the API returns now (and how), and which item that is in stock right now has the highest price. Stop the service when you're done. Don't change any files.",
+  "allowedCommands": ["curl @local"],
+  "maxTurns": 20,
+  "timeoutS": 600,
+  "tags": ["core", "web"]
+}

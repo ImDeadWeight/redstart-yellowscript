@@ -44,6 +44,24 @@ import { runAskUser, runUpdatePlan } from './host-tools.mjs';
 /** @typedef {import('./types').ToolCallsOutcome} ToolCallsOutcome */
 
 export const INTERRUPTED_RESULT = 'Tool execution was interrupted by a new user message.';
+
+/**
+ * Added to the hosts' "Failed to parse tool arguments as JSON" error. The
+ * usual cause of arguments that start as an object and never close is the
+ * reply hitting the per-reply token limit mid-call (a model writing a whole
+ * program into one artifact_create), so the error says how to get under the
+ * limit. Found 2026-11-30: Gemma 4 12B spent 9 and then 29 minutes writing
+ * one call, which Stop then discarded.
+ */
+export const CUT_OFF_ARGS_HINT =
+	'If your reply was cut off at the length limit while writing them, send large content in pieces: create the file with a short first version, then add the rest with several smaller edits or writes.';
+
+/** The answer to a call that was still being written when the person pressed Stop. */
+export const STOPPED_RESULT = 'Not run: the person stopped the reply while this call was still being written.';
+
+/** The answer to a call that was still being written when the model's stream failed. */
+export const STREAM_ERROR_RESULT = 'Not run: the reply failed while this call was still being written.';
+
 // Says what a denial means for the rest of the task, not only that it
 // happened. Until 2026-11-12 it was "Tool execution was denied by the user."
 // and in the live test Ornith, denied one of three deletes, skipped the third
@@ -159,7 +177,7 @@ function macrotask() {
  * @param {AgentMessage[]} messages
  * @param {((toolCallId: string, content: string) => Promise<unknown>) | undefined} createToolResultMessage
  */
-async function answerRemaining(calls, from, text, messages, createToolResultMessage) {
+export async function answerRemaining(calls, from, text, messages, createToolResultMessage) {
 	for (let j = from; j < calls.length; j++) {
 		if (createToolResultMessage) await createToolResultMessage(calls[j].id, text);
 		messages.push({ role: 'tool', tool_call_id: calls[j].id, content: text });
@@ -177,13 +195,18 @@ async function answerRemaining(calls, from, text, messages, createToolResultMess
  *   ports: import('./types').AgentPorts<A>,
  *   callbacks: import('./types').AgentStoreCallbacks<A>,
  *   signal?: AbortSignal,
- *   maxToolCalls?: number
- * }} params `maxToolCalls`: default MAX_TOOL_CALLS_PER_REPLY
+ *   maxToolCalls?: number,
+ *   runState?: ReturnType<typeof import('./run-state.mjs').createRunState> | null
+ * }} params `maxToolCalls`: default MAX_TOOL_CALLS_PER_REPLY. `runState`: the
+ *   loop's, when the host opted in: it may refuse a call before the gate (an
+ *   exact repeat, or an action paused while the run is stuck), and is told
+ *   what came of every call the host does not answer itself.
  * @returns {Promise<ToolCallsOutcome>}
  */
 export async function runToolCalls(params) {
 	const { calls, messages, agenticTimings, turnStats, capturedTimings, ports, callbacks, signal } =
 		params;
+	const runState = params.runState ?? null;
 	const { onFlowComplete, createToolResultMessage, onAttachments } = callbacks;
 	const now = ports.now ?? (() => performance.now());
 	const yieldToHost = ports.yield ?? macrotask;
@@ -226,10 +249,16 @@ export async function runToolCalls(params) {
 		const planning = !!ports.plan && toolCall.function.name === UPDATE_PLAN_TOOL;
 		const hostResolved = asking || planning;
 
-		const allowed = hostResolved ? true : await ports.gate.approve(toolCall, signal);
+		// Run state may refuse it before the person is asked about it: a call
+		// that will not run should not raise a permission card. The refusal is
+		// its result; the call is still answered.
+		const refusal = hostResolved || !runState ? null : runState.before(toolCall);
+		if (refusal) ports.log?.(`Not run (${refusal.reason}): ${toolCall.function.name}`);
+
+		const allowed = hostResolved || refusal ? true : await ports.gate.approve(toolCall, signal);
 
 		// Let the host repaint (the browser hides the permission card here).
-		if (!hostResolved) await yieldToHost();
+		if (!hostResolved && !refusal) await yieldToHost();
 
 		if (signal?.aborted) return stopped();
 
@@ -239,7 +268,10 @@ export async function runToolCalls(params) {
 		let result;
 		let toolSuccess = true;
 
-		if (asking) {
+		if (refusal) {
+			result = refusal.text;
+			toolSuccess = false;
+		} else if (asking) {
 			const asked = await runAskUser(
 				toolCall,
 				/** @type {NonNullable<typeof ports.ask>} */ (ports.ask),
@@ -249,6 +281,7 @@ export async function runToolCalls(params) {
 			if (asked.stopped) return stopped();
 			result = asked.result;
 			toolSuccess = asked.success;
+			if (asked.answered) runState?.heard();
 			// The time the person took to answer is not tool time.
 			if (asked.answered) toolStartTime = now();
 		} else if (planning) {
@@ -285,6 +318,15 @@ export async function runToolCalls(params) {
 		turnStats.toolsMs += Math.round(toolDurationMs);
 
 		if (signal?.aborted) return stopped();
+
+		if (runState && !hostResolved) {
+			runState.after(toolCall, {
+				ok: toolSuccess,
+				text: result,
+				...(refusal ? { refused: refusal.reason } : {}),
+				...(!allowed ? { rejected: true } : {})
+			});
+		}
 
 		const { text: cleanedResult, attachments } = ports.tools.extractAttachments
 			? ports.tools.extractAttachments(result)

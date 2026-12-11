@@ -1,0 +1,5 @@
+{
+  "name": "stock-service",
+  "private": true,
+  "scripts": { "start": "node server.js" }
+}

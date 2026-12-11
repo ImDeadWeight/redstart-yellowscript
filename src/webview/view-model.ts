@@ -471,7 +471,7 @@ export interface CommandCardView {
 
 /** The terminal view of a command card, or null for any other tool. */
 export function commandView(card: { name: string; arguments: string; output?: string }): CommandCardView | null {
-  if (card.name !== 'ys_run_command' && card.name !== 'ys_process') return null
+  if (card.name !== 'ys_run_command' && card.name !== 'ys_process' && card.name !== 'ys_run_script') return null
   let args: Record<string, unknown> = {}
   try {
     const parsed: unknown = JSON.parse(card.arguments || '{}')
@@ -483,7 +483,11 @@ export function commandView(card: { name: string; arguments: string; output?: st
   const action = card.name === 'ys_process' ? str('action') : undefined
   if (card.name === 'ys_process' && action !== 'start' && action !== 'output') return null
   const read = action === 'output'
-  const command = read ? `output of ${str('id') ?? 'a process'}` : (str('command') ?? '')
+  // A script shows its first line; the card's arguments hold the rest.
+  const script = card.name === 'ys_run_script'
+    ? `${str('language') === 'node' ? 'node' : 'python'} script: ${(str('code') ?? '').split('\n').find((l) => l.trim() !== '')?.trim() ?? ''}`
+    : null
+  const command = script ?? (read ? `output of ${str('id') ?? 'a process'}` : (str('command') ?? ''))
   const cwd = str('cwd')
   const lines = (card.output ?? '').split('\n')
   const status = card.output ? lines.shift()?.trim() : undefined

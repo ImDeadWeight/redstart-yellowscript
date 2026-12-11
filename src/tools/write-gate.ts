@@ -185,11 +185,15 @@ export function makeApprovalGate(deps: ReviewDeps): (pending: PendingWrite) => P
 
     // Asked on the chat's card, with each file's diff inline; a file opens as
     // a full diff in the editor from there.
+    const detail = [
+      ...(pending.alwaysAsk ? [`Always asked: ${pending.alwaysAsk}.`] : []),
+      ...pending.changes.flatMap((c) => (c.warning ? [`${c.path}: ${c.warning}`] : [])),
+    ].join('\n')
     const decision = await deps.ask({
       kind: 'write',
       title: pending.changes.length > 1 ? `Change ${pending.changes.length} files` : 'Change a file',
       subject: pending.label,
-      ...(pending.alwaysAsk ? { detail: `Always asked: ${pending.alwaysAsk}.` } : {}),
+      ...(detail ? { detail } : {}),
       files: pending.changes.map((c) => ({
         path: c.path,
         change: c.isNew ? 'create' : c.isDeleted ? 'delete' : 'edit',

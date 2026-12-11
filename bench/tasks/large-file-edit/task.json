@@ -1,0 +1,10 @@
+{
+  "title": "Two small edits, one per message, in a 250-line module",
+  "prompt": "In src/format.js, formatDuration should show hours once a duration reaches one hour: 3723000 ms is \"1h 02m 03s\", 3600000 is \"1h 00m 00s\". Under an hour it stays as it is (\"4m 05s\", \"12s\").",
+  "followUps": [
+    "Now formatBytes: show one decimal place from MB up (5.3 MB, 1.0 GB), and keep whole numbers for B and KB."
+  ],
+  "maxTurns": 15,
+  "timeoutS": 600,
+  "tags": ["core"]
+}

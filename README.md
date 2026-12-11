@@ -140,8 +140,8 @@ workspace, the rest to your user settings. Credentials are never settings.
 - **Tools.** It reads, searches and navigates the workspace (`ys_read_file`,
   `ys_grep`, `ys_find_symbol`…), checks diagnostics and web pages
   (`ys_diagnostics`, `ys_check_page`), writes through reviewed diffs
-  (`ys_replace`, `ys_write_file`…), runs commands and dev servers
-  (`ys_run_command`, `ys_process`), and keeps notes on the project in
+  (`ys_replace`, `ys_write_file`…), runs commands, scripts and dev servers
+  (`ys_run_command`, `ys_run_script`, `ys_process`), and keeps notes on the project in
   `.yellowscript/NOTES.md`. It also gets the Nest's tools, including web
   search, with their approval rules.
 - **Plans and questions.** It keeps a checklist above the composer for

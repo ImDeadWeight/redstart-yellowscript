@@ -761,6 +761,7 @@ export function callKind(name: string, args: string): CallKind {
     case 'ys_note':
       return 'write'
     case 'ys_run_command':
+    case 'ys_run_script':
     case 'ys_process_start':
       return 'command'
     case 'ys_process':

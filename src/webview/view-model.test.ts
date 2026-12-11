@@ -322,6 +322,17 @@ describe('commandView', () => {
     assert.equal(v.output, '')
   })
 
+  test('a script shows its language and first non-blank line', () => {
+    const v = commandView({
+      name: 'ys_run_script',
+      arguments: JSON.stringify({ language: 'python', code: '\nimport json\nprint(1)' }),
+      output: 'Exit code 0 · 0.1s\n--- stdout ---\n1',
+    })!
+    assert.equal(v.command, 'python script: import json')
+    assert.equal(v.status, 'Exit code 0 · 0.1s')
+    assert.equal(v.output, '1')
+  })
+
   test('process start and output reads are commands; list and stop are not', () => {
     assert.equal(commandView({ name: 'ys_process', arguments: '{"action":"start","command":"npm run dev"}' })!.background, true)
     const read = commandView({ name: 'ys_process', arguments: '{"action":"output","id":"p1"}', output: 'p1 (npm run dev) is running.\n(no new output)' })!

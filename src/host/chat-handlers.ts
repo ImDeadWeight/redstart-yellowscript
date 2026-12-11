@@ -17,14 +17,14 @@ import type { ConversationStore } from '../ui/conversation-store.ts'
 import type { ConnectionCommands } from './connection-commands.ts'
 import type { EditorActions } from './editor-actions.ts'
 import type { Projects } from './projects.ts'
-import type { Sessions } from './sessions.ts'
+import { stillRunningNotice, type Sessions } from './sessions.ts'
 import type { Settings } from './settings.ts'
 import type { Surfaces } from './surfaces.ts'
 import type { Tasks } from './tasks.ts'
 import type { Tooling } from './tooling.ts'
 
 export interface ChatHandlersDeps {
-  sessions: Pick<Sessions, 'get' | 'send'>
+  sessions: Pick<Sessions, 'get' | 'send' | 'running'>
   surfaces: Pick<
     Surfaces,
     | 'pushSession'
@@ -67,6 +67,11 @@ export function chatViewHandlers(deps: ChatHandlersDeps): ChatViewHandlers {
     onAbort: (from) => {
       sessionOn(from)?.abort()
       surfaces.pushSession()
+      // Stop ends this tab's run only. Another tab's goes on, and from here it
+      // looks like Stop did not work (Jetlag, 2026-12-09): say so.
+      const others = sessions.running().filter((r) => r.id !== from.conversationId)
+      const notice = stillRunningNotice(others)
+      if (notice) deps.post(from, { type: 'notice', level: 'warning', message: notice })
     },
     onNewConversation: (from) => surfaces.newIn(from),
     onListConversations: () => surfaces.pushConversations(),

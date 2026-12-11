@@ -26,8 +26,9 @@
 //                      webview's question card and checklist).
 //   limit.askContinue  the host's prompt when the turn limit is reached;
 //                      absent, the flow stops there and says so ('turn-cap').
-//   steering           never: Yellowscript queues a prompt typed mid-flow
-//                      behind the running turn instead.
+//   steering           never ends the flow. A message the person sends mid-run
+//                      joins the next request instead (options.steering,
+//                      note-ledger.ts), and the run carries on with it.
 //
 // Around the core, two agent-core records of the run:
 //
@@ -278,6 +279,11 @@ export interface AgentLoopOptions {
   /** Remind the model to ys_note what a recovery taught it (keep-nudge.ts).
    *  Default: on when ys_note is offered. */
   keepNudges?: boolean | undefined
+  /** Messages the person sent while the run works. `take` hands over what
+   *  arrived since the last request (and counts it as delivered); it joins
+   *  the next request as their own message. What is never taken (the run
+   *  ended first) is the host's to send as an ordinary message. */
+  steering?: { take(): string[] } | undefined
 }
 
 /**
@@ -457,11 +463,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
             working: trimmed && !workingState.empty ? workingState.render() : null,
           }
           pendingNote = null
+          // What the person sent since the last request joins this one.
+          const said = options.steering?.take() ?? []
           return options.client
             .streamChatCompletion(
               {
                 ...options.request,
-                messages: toWire(ledger.render(turnMessages, notes)),
+                messages: toWire(ledger.render(turnMessages, notes, said)),
                 // Sending tools changes what the gateway injects: it only claims
                 // Nest capabilities when a request actually carries them.
                 tools: toolPayload,

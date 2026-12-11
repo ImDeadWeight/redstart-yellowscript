@@ -52,8 +52,19 @@ and History lists it as running. Chats are saved per workspace.
 
 - **Streaming** has two channels: the answer, and the model's reasoning
   (collapsed).
-- **Prompt queuing:** while a turn runs, new prompts queue behind it. Stop
-  ends the queue too, and the queued text goes back into the composer.
+- **Adding to a running task:** while a task runs, Enter sends your message
+  into it. It shows in the turn ("You, while it worked"), and the model gets
+  it at its next step (after the tool it is running), as your own message,
+  and carries on with it in mind. A message sent while the model is already
+  writing its final answer has no next step to join, so it is sent right
+  after, as an ordinary message. A run without tools has no steps, so there
+  it queues.
+- **Prompt queuing:** Alt+Enter queues a message for after the task instead
+  (so does a workflow, or a message with attachments). A queued message has
+  **Send now**, which adds it to the running task. Stop ends the queue too,
+  and the queued and not-yet-delivered text goes back into the composer.
+  Stop ends only the chat it is pressed in; it says when another chat is
+  still running, and **Stop All Chats** stops every one.
 - **Drafts** are kept per chat, across tab switches and reloads.
 - **Tool cards** show each call on its turn: status, arguments, the one-line
   result, a **Nest** tag for tools that ran on the server, and **recovered**

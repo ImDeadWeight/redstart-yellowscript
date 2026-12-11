@@ -58,14 +58,22 @@ interface Message {
   content?: unknown
 }
 
+/** Under what the person sent mid-run: who it is from, and what to do with it. */
+export const SAID_NOTE =
+  '(From Yellowscript: the person sent this while you were working. Take it into account and carry on with the task.)'
+
 export interface NoteLedger {
   /**
    * The request to send: `messages` with every earlier note where it was
    * first sent, and this request's new notes at the end. agent-core's own
    * tail note (the last message, when it is one) is taken in too. Never edits
    * a message object: notes go on copies.
+   *
+   * `said`: what the person sent since the last request. It goes last, as a
+   * user message of its own (their words are never folded into a tool
+   * result), and stays there like a note.
    */
-  render<M extends Message>(messages: M[], notes?: TailNotes): M[]
+  render<M extends Message>(messages: M[], notes?: TailNotes, said?: readonly string[]): M[]
   /** Old results were stubbed: say the standing notes again next time. */
   afterTrim(): void
 }
@@ -79,6 +87,8 @@ export function createNoteLedger(): NoteLedger {
   const inside = new WeakMap<object, string>()
   /** Notes sent as a user message right after a message, by that message. */
   const after = new WeakMap<object, string>()
+  /** What the person sent mid-run, as a user message after that, by the same message. */
+  const spoken = new WeakMap<object, string>()
   /** The standing notes' text as last sent. */
   const lastSent: { plan: string | null; working: string | null } = { plan: null, working: null }
 
@@ -90,7 +100,7 @@ export function createNoteLedger(): NoteLedger {
   }
 
   return {
-    render<M extends Message>(messages: M[], notes: TailNotes = {}): M[] {
+    render<M extends Message>(messages: M[], notes: TailNotes = {}, said: readonly string[] = []): M[] {
       let list = messages
       // agent-core sends its plan note (or the completion nudge) as a user
       // message of its own at the end: take it in. A lone first message is
@@ -118,6 +128,14 @@ export function createNoteLedger(): NoteLedger {
 
       const tail = list.at(-1)
       if (fresh.length && tail) add(tail.role === 'tool' ? inside : after, tail, fresh.join('\n\n'))
+      const words = said.map((s) => s.trim()).filter(Boolean)
+      if (words.length && tail) {
+        const was = spoken.get(tail)
+        const text = `${words.join('\n\n')}\n\n${SAID_NOTE}`
+        // Two arrivals at the same step (a reply dropped and asked again):
+        // appended, so the message the server has read is not rewritten.
+        spoken.set(tail, was ? `${was}\n\n${text}` : text)
+      }
 
       const out: M[] = []
       let changed = list !== messages
@@ -134,6 +152,11 @@ export function createNoteLedger(): NoteLedger {
         const following = after.get(m)
         if (following) {
           out.push({ role: 'user', content: following } as M)
+          changed = true
+        }
+        const person = spoken.get(m)
+        if (person) {
+          out.push({ role: 'user', content: person } as M)
           changed = true
         }
       }

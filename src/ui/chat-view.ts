@@ -40,7 +40,10 @@ export interface Surface {
 
 /** Every handler that acts on a chat is told which surface the message came from. */
 export interface ChatViewHandlers {
-  onSend: (from: Surface, text: string, attachments?: AttachmentView[]) => void
+  /** `queue`: wait for the running task to end instead of joining it (Alt+Enter). */
+  onSend: (from: Surface, text: string, attachments?: AttachmentView[], queue?: boolean) => void
+  /** Send now on a queued prompt: it joins the running task. */
+  onSteerQueued: (from: Surface, id: string) => void
   onSearchFiles: (from: Surface, query: string) => void
   onAbort: (from: Surface) => void
   onNewConversation: (from: Surface) => void
@@ -237,7 +240,10 @@ export class ChatViewProvider implements vscode.WebviewPanelSerializer {
         h.onReady(from, message.conversationId)
         break
       case 'send':
-        h.onSend(from, message.text, message.attachments)
+        h.onSend(from, message.text, message.attachments, message.queue)
+        break
+      case 'steerQueued':
+        h.onSteerQueued(from, message.id)
         break
       case 'searchFiles':
         h.onSearchFiles(from, message.query)

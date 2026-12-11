@@ -11,6 +11,7 @@
   import { splitAnswer, turnBlocks, type TurnBlock } from '../../chat/turn-parts.ts'
   import { draftingNote, waitingNote } from '../view-model.ts'
   import Icon from './Icon.svelte'
+  import { post } from '../host.ts'
 
   let { message, latestTask = false, paused = false }: { message: ChatMessageView; latestTask?: boolean; paused?: boolean } = $props()
 
@@ -109,7 +110,12 @@
         {/each}
       </div>
     {/if}
-    {#if message.pending}<span class="note">Queued</span>{/if}
+    {#if message.pending}
+      <span class="note">Queued</span>
+      {#if !message.workflow && !message.attachments?.length}
+        <button type="button" class="send-now" title="Add it to the running task at its next step, instead of after it ends" onclick={() => post({ type: 'steerQueued', id: message.id })}>Send now</button>
+      {/if}
+    {/if}
   {:else if message.parts}
     {#snippet block(b: TurnBlock, inAnswer: boolean)}
       {#if b.kind === 'reasoning'}
@@ -118,6 +124,11 @@
         <Markdown text={b.text} narration={!inAnswer} cursor={message.streaming === true && b.key === lastKey} />
       {:else if b.kind === 'notice'}
         <p class="notice" role="status"><Icon name="refresh" size={12} /><span>{b.text}</span></p>
+      {:else if b.kind === 'said'}
+        <div class="said" class:waiting={!b.delivered}>
+          <span class="who">You, while it worked{b.delivered ? '' : ' · joins at its next step'}</span>
+          <span class="said-text">{b.text}</span>
+        </div>
       {:else}
         <div class="tools">
           {#each b.callIds as id (id)}
@@ -308,4 +319,30 @@
     background: var(--ys-accent-faint);
   }
   .notice :global(.icon) { flex-shrink: 0; margin-top: 2px; color: var(--ys-accent-text); }
+  /* Something the person sent mid-run, where they sent it. */
+  .said {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-self: flex-end;
+    max-width: 85%;
+    margin: 4px 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+  }
+  .said.waiting { opacity: 0.6; font-style: italic; }
+  .said .who { font-size: 0.78em; opacity: 0.7; }
+  .said-text { white-space: pre-wrap; }
+  .send-now {
+    margin-left: 6px;
+    padding: 1px 8px;
+    font-size: 0.8em;
+    border: 1px solid var(--vscode-button-border, var(--ys-accent));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ys-accent-text);
+    cursor: pointer;
+  }
 </style>

@@ -35,7 +35,7 @@
 import type { StreamChannel } from '../nest/streaming.ts'
 import type { ToolEffect } from '../tools/types.ts'
 import { parseAttachments } from './attachments.ts'
-import type { TurnPart } from './turn-parts.ts'
+import type { SaidState, TurnPart } from './turn-parts.ts'
 import type { SettingView } from './settings.ts'
 
 export type { TurnPart } from './turn-parts.ts'
@@ -45,7 +45,7 @@ export type { TurnPart } from './turn-parts.ts'
  * version it was built with; a mismatch means VSCode served a cached bundle
  * from a previous install, and the host says so rather than half-working.
  */
-export const PROTOCOL_VERSION = 7
+export const PROTOCOL_VERSION = 8
 
 // ---------------------------------------------------------------------------
 // Shared view model
@@ -335,7 +335,10 @@ export type WebviewMessage =
   /** Sent once per webview lifetime, after the DOM is built. The host answers
    *  with `init`. Also re-sent after VSCode rebuilds a hidden view. */
   | { type: 'ready'; protocolVersion: number; /** The conversation this view showed before it was rebuilt or the window reloaded. */ conversationId?: string }
-  | { type: 'send'; text: string; attachments?: AttachmentView[] }
+  /** `queue`: wait for the running task to end (Alt+Enter) instead of joining it. */
+  | { type: 'send'; text: string; attachments?: AttachmentView[]; queue?: boolean }
+  /** Send now: a queued prompt joins the running task at its next step. */
+  | { type: 'steerQueued'; id: string }
   /** The @ picker: workspace files matching `query`. */
   | { type: 'searchFiles'; query: string }
   | { type: 'abort' }
@@ -432,6 +435,13 @@ export type HostMessage =
   | { type: 'composerText'; conversationId: string; text: string }
   /** A line about the run itself in the turn's timeline (a stagnation recovery). */
   | { type: 'turn/notice'; conversationId: string; id: string; text: string }
+  /** Something the person sent while turn `id` ran: shown in its timeline
+   *  ('waiting'), given to the model at its next step ('delivered'), or taken
+   *  back because the run ended first ('withdrawn'). */
+  | { type: 'turn/said'; conversationId: string; id: string; saidId: string; text: string; state: SaidState }
+  /** A queued prompt left the queue without being sent as its own message
+   *  (Send now made it part of the running task). */
+  | { type: 'message/removed'; conversationId: string; id: string }
   /** The model is writing a tool call: its name (empty until known) and how
    *  long its arguments are so far. Progress only; the call itself comes as
    *  `tool/call` once it is whole. */
@@ -530,12 +540,19 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | null {
       if (typeof msg.text !== 'string') return null
       {
         const attachments = parseAttachments(msg.attachments)
-        return attachments.length ? { type: 'send', text: msg.text, attachments } : { type: 'send', text: msg.text }
+        return {
+          type: 'send',
+          text: msg.text,
+          ...(attachments.length ? { attachments } : {}),
+          ...(msg.queue === true ? { queue: true } : {}),
+        }
       }
     case 'searchFiles':
       return typeof msg.query === 'string' ? { type: 'searchFiles', query: msg.query.slice(0, 200) } : null
     case 'abort':
       return { type: 'abort' }
+    case 'steerQueued':
+      return typeof msg.id === 'string' && msg.id.length <= 200 ? { type: 'steerQueued', id: msg.id } : null
     case 'newConversation':
       return { type: 'newConversation' }
     case 'listConversations':

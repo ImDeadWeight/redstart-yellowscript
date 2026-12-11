@@ -62,6 +62,27 @@ describe('applyHostMessage', () => {
     assert.equal(s.messages[0]?.stats?.tokensPerSecond, 12)
   })
 
+  test('a message sent mid-run shows in the turn, then is marked delivered or taken out', () => {
+    const turn = { type: 'message', conversationId: 'c1', message: { id: 't1', role: 'assistant', content: '', streaming: true } } as const
+    const waiting = { type: 'turn/said', conversationId: 'c1', id: 't1', saidId: 's1', text: 'also y', state: 'waiting' } as const
+    const shown = run(init(), turn, waiting)
+    assert.deepEqual(shown.messages[0]?.parts, [{ kind: 'said', id: 's1', text: 'also y', delivered: false }])
+    const delivered = run(init(), turn, waiting, { ...waiting, state: 'delivered' })
+    assert.deepEqual(delivered.messages[0]?.parts, [{ kind: 'said', id: 's1', text: 'also y', delivered: true }])
+    const gone = run(init(), turn, waiting, { ...waiting, state: 'withdrawn' })
+    assert.deepEqual(gone.messages[0]?.parts, [])
+  })
+
+  test('a queued prompt that Send now took leaves the transcript', () => {
+    const s = run(
+      init(),
+      { type: 'message', conversationId: 'c1', message: { id: 'q1', role: 'user', content: 'also y', pending: true } },
+      { type: 'message/removed', conversationId: 'other', id: 'q1' },
+    )
+    assert.equal(s.messages.length, 1, 'only for its own tab')
+    assert.equal(run(init(), { type: 'message', conversationId: 'c1', message: { id: 'q1', role: 'user', content: 'also y', pending: true } }, { type: 'message/removed', conversationId: 'c1', id: 'q1' }).messages.length, 0)
+  })
+
   test("a notice goes into the turn's timeline, between what came before and after", () => {
     const s = run(
       init(),

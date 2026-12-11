@@ -101,3 +101,17 @@ describe('note ledger — a sent note stays where it was sent', () => {
     assert.equal(out[1]!.content, `r2\n\n${HARNESS_NOTE_HEADER}\nw`, 'the working state is said again')
   })
 })
+
+describe('note ledger — what the person sent mid-run', () => {
+  test("it is a user message of its own after the step (and its note), never inside the tool result, and it stays", async () => {
+    const { SAID_NOTE } = await import('./note-ledger.ts')
+    const ledger = createNoteLedger()
+    const t1 = { role: 'tool', content: 'r1' }
+    const first = ledger.render([t1], { once: ['note'] }, ['also check y'])
+    assert.equal(first[0]!.content, `r1\n\n${HARNESS_NOTE_HEADER}\nnote`)
+    assert.deepEqual(first[1], { role: 'user', content: `also check y\n\n${SAID_NOTE}` })
+    const t2 = { role: 'tool', content: 'r2' }
+    const second = ledger.render([t1, { role: 'assistant', content: '' }, t2])
+    assert.ok(extends_(first, second), 'the next request extends this one')
+  })
+})

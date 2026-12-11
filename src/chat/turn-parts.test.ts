@@ -73,3 +73,16 @@ test('a notice is its own part and its own block, never joined to the one before
   assert.deepEqual(turnBlocks(parts).map((b) => b.kind), ['reasoning', 'notice', 'notice', 'reasoning'])
   assert.equal(appendPart(parts, { kind: 'notice', text: '' }).length, parts.length, 'an empty notice is nothing')
 })
+
+test('a message sent mid-run: added where it was sent, marked delivered, or taken out', async () => {
+  const { setSaid, deliveredSaid } = await import('./turn-parts.ts')
+  let parts: TurnPart[] = [{ kind: 'text', text: 'working' }]
+  parts = setSaid(parts, 's1', 'also y', 'waiting')
+  parts = appendPart(parts, { kind: 'text', text: ' still' })
+  assert.deepEqual(parts.map((p) => p.kind), ['text', 'said', 'text'], 'text after it starts a new part')
+  parts = setSaid(parts, 's1', 'also y', 'delivered')
+  assert.deepEqual(parts[1], { kind: 'said', id: 's1', text: 'also y', delivered: true }, 'in place')
+  assert.deepEqual(deliveredSaid(parts), ['also y'])
+  assert.deepEqual(turnBlocks(parts).map((b) => b.kind), ['text', 'said', 'text'])
+  assert.deepEqual(setSaid(parts, 's1', 'also y', 'withdrawn').map((p) => p.kind), ['text', 'text'])
+})

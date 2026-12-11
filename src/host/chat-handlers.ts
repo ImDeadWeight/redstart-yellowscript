@@ -58,8 +58,13 @@ export function chatViewHandlers(deps: ChatHandlersDeps): ChatViewHandlers {
   const sessionOn = (from: Surface) => (from.conversationId ? sessions.get(from.conversationId) : undefined)
 
   return {
-    onSend: (from, text, attachments) => {
-      void deps.editorActions.resolveAttachments(from, attachments ?? []).then((resolved) => sessions.send(from, text, undefined, resolved))
+    onSend: (from, text, attachments, queue) => {
+      void deps.editorActions
+        .resolveAttachments(from, attachments ?? [])
+        .then((resolved) => sessions.send(from, text, undefined, resolved, queue ? 'queue' : 'steer'))
+    },
+    onSteerQueued: (from, id) => {
+      sessionOn(from)?.steerQueued(id)
     },
     onSearchFiles: (from, query) => {
       void deps.editorActions.searchFiles(query).then((paths) => deps.post(from, { type: 'fileMatches', query, paths }))

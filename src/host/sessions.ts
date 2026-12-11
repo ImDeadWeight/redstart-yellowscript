@@ -74,7 +74,13 @@ export interface Sessions {
    * Send to the conversation on a surface (opening one if it has none), and
    * title a new chat from its first prompt, or from the workflow it ran.
    */
-  send(surface: Surface, text: string, workflow?: { name: string; title: string }, attachments?: AttachmentView[]): void
+  send(
+    surface: Surface,
+    text: string,
+    workflow?: { name: string; title: string },
+    attachments?: AttachmentView[],
+    how?: 'steer' | 'queue',
+  ): void
   /** The snapshot a view shows around a conversation (null: none on it). */
   snapshot(id: string | null): SessionSnapshot
   /** The conversation waiting on the person longest, if any. */
@@ -262,7 +268,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
         .map(([id]) => ({ id, title: conversations.get(id)?.title || 'New chat' }))
     },
 
-    send(surface, text, workflow, attachments) {
+    send(surface, text, workflow, attachments, how) {
       const conversationId = views.conversationOn(surface)
       // Sent, so no longer a draft. Cleared here rather than trusting the
       // webview's follow-up, which could land after a save below.
@@ -278,7 +284,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
           conversations.save(conv)
         }
       }
-      const finished = get(conversationId).send(text, workflow, attachments)
+      const finished = get(conversationId).send(text, workflow, attachments, how)
       views.conversationsChanged()
       views.sessionsChanged()
       void finished.then(() => {

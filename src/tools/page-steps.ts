@@ -28,6 +28,31 @@ export type PageStep =
   | { inspect: string }
 
 const ACTIONS = ['key', 'click', 'type', 'wait_ms', 'wait_for', 'screenshot', 'inspect'] as const
+/** What a step may carry besides its action. */
+const MODIFIERS = ['hold_ms', 'into']
+
+/**
+ * What to write instead of a key no step takes. Each was sent by a model
+ * (phoenix-jetlag-webapp, 2026-12-09/11), seven times in all, and the old
+ * error ("needs exactly one of …; it has none") did not say which key was
+ * wrong, so the next try was wrong too.
+ */
+function unknownKey(key: string): string {
+  switch (key) {
+    case 'eval':
+      return '"eval" is not a step: put it at the top level, next to "steps"; it runs after them.'
+    case 'press':
+      return '"press" is not a step action: write {"key": "Enter"}.'
+    case 'text':
+    case 'value':
+      return `"${key}": the text goes in "type" itself, e.g. {"type": "pat", "into": "#username"}.`
+    case 'selector':
+    case 'target':
+      return `"${key}": the selector is the action's value, e.g. {"inspect": ".admin-btn"} or {"click": "#go"}.`
+    default:
+      return `"${key}" is not something a step takes (actions: ${ACTIONS.join(', ')}; with key: hold_ms; with type: into).`
+  }
+}
 
 /** One line for the report: `key ArrowRight (800ms)`. */
 export function describeStep(step: PageStep): string {
@@ -52,6 +77,8 @@ export function parseSteps(raw: unknown): { steps: PageStep[] } | { error: strin
     const at = `Step ${i + 1}`
     if (typeof item !== 'object' || item === null || Array.isArray(item)) return { error: `${at} must be an object with one action, e.g. {"click": "#start"}.` }
     const o = item as Record<string, unknown>
+    const unknown = Object.keys(o).filter((k) => !(ACTIONS as readonly string[]).includes(k) && !MODIFIERS.includes(k))
+    if (unknown.length) return { error: `${at}: ${unknown.map(unknownKey).join(' ')}` }
     const actions = ACTIONS.filter((a) => a in o)
     if (actions.length !== 1) return { error: `${at} needs exactly one of ${ACTIONS.join(', ')}; it has ${actions.length ? actions.join(', ') : 'none'}.` }
     const action = actions[0]!

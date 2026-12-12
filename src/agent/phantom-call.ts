@@ -25,10 +25,10 @@
 // session cuts the copied tail off before replaying it (session.ts).
 // =============================================================================
 
-import { RUN_LOG_HEADER } from '../chat/run-log.ts'
+import { NOTHING_RAN, RUN_LOG_HEADER } from '../chat/run-log.ts'
 
 /** Why a reply looks like a narrated call, or null. */
-export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 'claimed-change'
+export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 'claimed-change' | 'claimed-done'
 
 /**
  * A reply that says a change is DONE: "That's fixed now", "I've updated
@@ -45,6 +45,45 @@ const CLAIMS = [
   /\*\*the fix\*\*\s*\(`[^`]+`\)/i,
 ]
 
+// "Claimed-done": the reply says the work is DONE, or CHECKED, and the run
+// made no call at all. Wider wording than CLAIMS above (it takes in claims of
+// checks: "verified on disk", "`npm run check` passes", "the grep shows"), so
+// it is held to the stricter condition: nothing ran, not only nothing
+// written. Seen in the phoenix-jetlag-webapp chats (Qwen 4 on Nest, 2026-12-08 to
+// 12-12): 13 of the 17 replies that ran nothing said work was done — "Fixed
+// and verified on disk", "`npm run check` passes", "The grep shows the fix is
+// on disk" (quoting a grep that never ran), "is written to docs/data-model.md"
+// (never written). Once one stood, later replies imitated it, run after run.
+// The other 4: one real answer (how to set an env var in cmd) and three empty
+// stopped turns.
+//
+// Each pattern is a claim about the state of the work, not advice, so "set
+// the env var and start the dev server" or "Want me to apply the fix?" stay
+// clear. Checked against every final reply in those chats (phantom-call.test.ts).
+const DONE_CLAIMS: readonly RegExp[] = [
+  // "Fixed in `src/…`", "Done — schema and rules are updated", "Fix applied:".
+  /(?:^|[.!:]\s+)(?:done|fixed|fix applied|now applied|applied)\b(?![?])/im,
+  // "It's fixed on disk now", "That's fixed now", "is written to", "are updated".
+  /\b(?:it|that|this|the fix|the change|everything)(?:'s|’s|\s+is|\s+was|\s+has been)\s+(?:now\s+)?(?:fixed|applied|written|recorded|updated|in place|on disk)\b/i,
+  /\b(?:is|are)\s+(?:now\s+)?(?:written|recorded|updated|saved)\s+(?:to|in|on)\b/i,
+  // "Confirmed on disk", "verified with grep", "confirmed by inspecting the live page".
+  /\b(?:verified|confirmed)\s+(?:on disk|with|by|in the)\b/i,
+  /\bnow on disk\b/i,
+  // "`npm run check` passes", "npm run check exits 0".
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?[\w:-]+`?\s+(?:passes|passed|exits|is clean|ran clean)\b/i,
+  // "The grep now shows …", "grep shows the guard in place".
+  /\bgrep\s+(?:now\s+)?shows\b/i,
+  // "All three recorded on the `next steps` notebook page".
+  /\brecorded\s+(?:on|in)\s+the\b/i,
+]
+
+/** A reply that says work is done or checked, in either set's words. Only
+ *  meaningful for a reply that ran nothing (session.ts marks its replay). */
+export function claimsDone(content: string): boolean {
+  const own = withoutCopiedTail(content)
+  return DONE_CLAIMS.some((pattern) => pattern.test(own)) || paragraphs(own).some((p) => CLAIMS.some((claim) => claim.test(p)))
+}
+
 /** Verbs that announce a tool call ("Let me check …"), not a thought. */
 const CALL_VERBS =
   'check|read|re-read|look|view|open|find|search|grep|inspect|verify|confirm|run|re-run|rerun|test|build|install|' +
@@ -59,7 +98,7 @@ const ANNOUNCE = new RegExp(
 )
 
 /** The marks a reply can only have copied from what Yellowscript sends. */
-const COPIED_MARKS = [RUN_LOG_HEADER, '[Earlier run:']
+const COPIED_MARKS = [RUN_LOG_HEADER, '[Earlier run:', NOTHING_RAN.slice(0, 12)]
 const THINK_TAG = /<\/?think>/
 
 /** Paragraphs, trimmed, without the empty ones. */
@@ -96,6 +135,8 @@ export function phantomCall(content: string, ranTools: boolean, wroteFiles = ran
   if (announced >= 2) return 'narrated'
   if (copied && !ranTools) return 'run-log'
   if (!wroteFiles && own.some((p) => CLAIMS.some((claim) => claim.test(p)))) return 'claimed-change'
+  // After real calls a check may well have happened; with none it cannot have.
+  if (!ranTools && claimsDone(content)) return 'claimed-done'
   return null
 }
 
@@ -128,7 +169,10 @@ export function phantomNote(reason: PhantomReason): string {
       ? 'it wrote a "[What this run did]" log, but no tool ran: Yellowscript writes that log, from real calls'
       : reason === 'think-tag'
         ? 'it went on past the end of your turn'
-        : 'it said it would use a tool, made no tool call, and went on as if it had'
+        : reason === 'claimed-done'
+          ? 'it said work was done or verified, but this reply made no tool call. A change described in an ' +
+            'earlier reply may not be on disk either: read the file to check before saying it is'
+          : 'it said it would use a tool, made no tool call, and went on as if it had'
   return (
     `[Your last reply was dropped: ${what}. Nothing was read, run or changed. ` +
     'To look at or change anything, make the tool call; its result comes back to you. Do not write results yourself.]'

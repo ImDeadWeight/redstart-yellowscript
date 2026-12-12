@@ -11,6 +11,7 @@
 // regex it cannot run would be worse than admitting the limitation.
 // =============================================================================
 
+import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 
 import {
@@ -62,7 +63,7 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
           },
           path: {
             type: 'string',
-            description: 'Optional directory to search under.',
+            description: 'Optional directory to search under, or one file to search.',
           },
           glob: {
             type: 'string',
@@ -112,6 +113,26 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
         return toolError('No workspace folder is open, so there is nothing to search.')
       }
 
+      // `path` can name a file as well as a folder: the search runs from the
+      // file's folder, on that file only. Before this a file path became
+      // ripgrep's working directory, which Windows reports as
+      // "spawn …\rg.exe ENOENT" — read as "ripgrep is missing", and seen 16
+      // times in 6 chats (phoenix-jetlag-webapp, 2026-12). A path that does
+      // not exist failed the same way.
+      let only: string | null = null
+      if (scope !== null) {
+        const stat = await fs.stat(roots[0]!).catch(() => null)
+        if (stat === null) {
+          return toolError(`"${scope}" does not exist. Leave out "path" to search the whole workspace.`)
+        }
+        if (stat.isFile()) {
+          only = path.basename(roots[0]!)
+          roots = [path.dirname(roots[0]!)]
+        }
+      }
+      /** A single file's matches are shown under the path as it was asked for. */
+      const shown = only !== null && scope !== null ? scope.split('\\').join('/').replace(/^\.\//, '') : null
+
       const caseSensitive = boolArg(args, 'caseSensitive') ?? false
       const literal = boolArg(args, 'literal') ?? false
       const fileGlob = stringArg(args, 'glob')
@@ -129,11 +150,11 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
           break
         }
         const outcome = degraded
-          ? await grepDegraded(root, pattern, fileGlob, caseSensitive, limit - matches.length, context.signal)
+          ? await grepDegraded(root, only, pattern, fileGlob, caseSensitive, limit - matches.length, context.signal)
           : await grepWithRipgrep(
               ripgrepPath as string,
               root,
-              { pattern, fileGlob, caseSensitive, literal, limit: limit - matches.length },
+              { pattern, fileGlob, caseSensitive, literal, limit: limit - matches.length, only },
               context.signal,
             )
 
@@ -145,7 +166,7 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
             skipped.add(`${prefix}${match.file}`)
             continue
           }
-          matches.push({ ...match, file: `${prefix}${match.file}` })
+          matches.push({ ...match, file: shown ?? `${prefix}${match.file}` })
         }
       }
 
@@ -202,11 +223,22 @@ interface GrepOutcome {
 async function grepWithRipgrep(
   binary: string,
   root: string,
-  query: { pattern: string; fileGlob: string | null; caseSensitive: boolean; literal: boolean; limit: number },
+  query: {
+    pattern: string
+    fileGlob: string | null
+    caseSensitive: boolean
+    literal: boolean
+    limit: number
+    /** Search this one file in `root` instead of the whole folder. */
+    only: string | null
+  },
   signal: AbortSignal | undefined,
 ): Promise<GrepOutcome> {
   const args = [
     '--line-number',
+    // Given one file rg leaves the path off each line, and parseRipgrepLine
+    // reads path:line:text.
+    '--with-filename',
     '--no-heading',
     '--color=never',
     `--max-columns=${MAX_COLUMNS}`,
@@ -239,7 +271,9 @@ async function grepWithRipgrep(
   const pathFilter = pathShaped ? globToRegExp(glob) : null
   // Everything after `--` is positional, so a pattern beginning with a dash is
   // read as a pattern rather than as a flag.
-  args.push('--', query.pattern, '.')
+  // A file named explicitly is searched even if .gitignore lists it: asking
+  // for it by name is the request.
+  args.push('--', query.pattern, query.only ?? '.')
 
   let run
   try {
@@ -250,9 +284,14 @@ async function grepWithRipgrep(
   }
 
   if (run.outcome === 'error') {
-    const detail = run.stderr.trim().split('\n')[0] ?? 'unknown error'
     // Almost always a malformed pattern, and the model can fix that if told.
-    return { matches: [], truncated: false, error: `Search failed for "${query.pattern}": ${detail}` }
+    // rg's first line is only "rg: regex parse error:"; the pattern, the caret
+    // under the fault and the "error: …" line follow, so they all go.
+    const detail = run.stderr.trim().split('\n').slice(0, 6).join('\n').trimEnd() || 'unknown error'
+    const hint = /regex parse error/.test(detail) && !query.literal
+      ? '\nTo match the text exactly, pass "literal": true.'
+      : ''
+    return { matches: [], truncated: false, error: `Search failed for "${query.pattern}":\n${detail}${hint}` }
   }
 
   const matches: Match[] = []
@@ -287,12 +326,17 @@ export function parseRipgrepLine(line: string): Match | null {
 
 async function grepDegraded(
   root: string,
+  only: string | null,
   pattern: string,
   fileGlob: string | null,
   caseSensitive: boolean,
   limit: number,
   signal: AbortSignal | undefined,
 ): Promise<GrepOutcome> {
+  if (only !== null) {
+    const found = await literalSearch(root, [only], pattern, { caseSensitive, limit, ...(signal ? { signal } : {}) })
+    return { matches: found.matches, truncated: found.truncated }
+  }
   const walked = await walkFiles(root, { ...(signal ? { signal } : {}) })
   let files = walked.files
   if (fileGlob !== null && fileGlob !== '') {

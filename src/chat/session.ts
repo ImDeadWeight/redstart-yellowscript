@@ -39,8 +39,8 @@ import { parseArtifactLines } from '../agent/agent-core.ts'
 import { artifactCardsFrom, mergeCards } from './artifact-cards.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
 import type { ToolContext, ToolEffect } from '../tools/types.ts'
-import { FULL_LOGS_KEPT, RUN_LOG_NOTE, collapsedRunLog, formatRunLog, withUnfinishedLine } from './run-log.ts'
-import { withoutCopiedTail } from '../agent/phantom-call.ts'
+import { FULL_LOGS_KEPT, NOTHING_RAN, RUN_LOG_NOTE, collapsedRunLog, formatRunLog, withUnfinishedLine } from './run-log.ts'
+import { claimsDone, withoutCopiedTail } from '../agent/phantom-call.ts'
 import { userContent } from './attachments.ts'
 import { appendPart, deliveredSaid, setSaid, type SaidState } from './turn-parts.ts'
 
@@ -874,6 +874,9 @@ export class ChatSession {
         // to imitate it).
         if (message.error) return
         const content = replayText(message)
+        // A reply that ran nothing and said work was done gets a log too,
+        // saying so: otherwise the claim is replayed unopposed and imitated.
+        if (!message.tools?.length && claimsDone(content)) logs.push(NOTHING_RAN)
         const reasoning = INCLUDE_REASONING_IN_CONTEXT ? message.reasoning : undefined
         if (!content && !reasoning) return
         const entry: ChatCompletionRequest['messages'][number] = { role: 'assistant', content }

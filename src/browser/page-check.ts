@@ -314,9 +314,32 @@ export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
   } finally {
     cdp?.close()
     if (child) killTree(child)
-    // The profile can stay locked for a moment after the browser exits.
-    setTimeout(() => fs.rm(profile, { recursive: true, force: true }, () => {}), 2_000).unref()
+    // The profile can stay locked for a moment after the browser exits, so the
+    // removal retries. It used to be an unref'd timer, which never fired when
+    // the process ended first (a test run, a closing window): 41 profiles
+    // piled up in the temp folder in one evening. A pending fs call keeps the
+    // process alive until it is done, so it is started here and not awaited:
+    // under load the removal took ~9s, and the result need not wait for it.
+    // Retries back off linearly (100ms, 200ms, …): ~21s at most, for the
+    // locks a just-killed browser (or a virus scan) leaves on ~250 files.
+    // A script that ends with process.exit() must await profilesRemoved().
+    const removal = fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined)
+    removals.add(removal)
+    void removal.finally(() => removals.delete(removal))
   }
+}
+
+/** Profile removals still running (see checkPage's cleanup). */
+const removals = new Set<Promise<unknown>>()
+
+/**
+ * Settles once every browser profile checkPage made so far is removed (or
+ * given up on). For a process that ends with process.exit(), which would
+ * otherwise cut the removal short: the bench's check scripts did, and left a
+ * profile in the temp folder on every run.
+ */
+export async function profilesRemoved(): Promise<void> {
+  await Promise.all([...removals])
 }
 
 /** The text the model reads. */

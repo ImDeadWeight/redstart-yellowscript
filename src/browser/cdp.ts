@@ -97,6 +97,12 @@ export class Cdp {
 }
 
 /** Start the browser and resolve with its DevTools WebSocket URL. */
+/** The environment the browser starts in: ours, without a compatibility layer
+ *  (see launch). Windows names are case-insensitive, so any casing goes. */
+export function browserEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== '__COMPAT_LAYER'))
+}
+
 export function launch(browser: string, profile: string): Promise<{ child: ChildProcess; wsUrl: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -111,9 +117,18 @@ export function launch(browser: string, profile: string): Promise<{ child: Child
         '--window-size=1280,800',
         '--remote-debugging-port=0',
         `--user-data-dir=${profile}`,
+        // With a Windows compatibility layer in the environment (__COMPAT_LAYER)
+        // Edge relaunches itself and the process started here exits 0 at once.
+        // The relaunched browser does not print its address on this pipe, so
+        // the check failed ("exited (code 0) before it was ready"), and nothing
+        // could stop it: five headless Edges ran on for days from the
+        // phoenix-jetlag-webapp chats (2026-12-07/08). Reproduced with
+        // __COMPAT_LAYER=RunAsInvoker; this flag stops the relaunch, and other
+        // browsers ignore it.
+        '--edge-skip-compat-layer-relaunch',
         'about:blank',
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: browserEnv() },
     )
     let stderr = ''
     const timer = setTimeout(() => {

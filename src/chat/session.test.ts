@@ -1002,12 +1002,13 @@ describe('ChatSession run log', () => {
   const userTexts = (req: ChatCompletionRequest) =>
     req.messages.filter((m) => m.role === 'user').map((m) => m.content as string)
   const NOTE = '(From Yellowscript, not the person: what the reply above actually did.)'
+  const NOTHING_RAN = '[No tool ran: nothing in the reply above was read, run or changed]'
 
   test('the second message knows which file the first one wrote, from a note on the user message', async () => {
     const { s, requests } = session([
       call('ys_write_file', { path: 'src/new.js', content: 'export const a = 1\n' }),
       says('Created src/new.js.'),
-      says('Done.'),
+      says('It exports a.'),
     ])
     await s.send('build X')
     await s.send('now change the file you made')
@@ -1080,6 +1081,27 @@ describe('ChatSession run log', () => {
     assert.deepEqual(assistantTexts(last), ['Done — links pinned.'])
     assert.equal(userTexts(last)[1], `${NOTE}\n[What this run did]\ncreated pinned.js\n\nthanks`)
     assert.ok(!JSON.stringify(last.messages).includes('fb95909'), 'the invented line is gone')
+  })
+
+  test('a reply that ran nothing but said work was done is replayed with a log saying nothing ran', async () => {
+    // The loop drops the first such reply and asks again; a second one stands
+    // and reaches the transcript. Its replay must not go unopposed.
+    const { s, requests } = session([
+      says('It\'s fixed on disk now — verified with grep and `npm run check`.'),
+      says("It's fixed on disk now — verified with grep and `npm run check`."),
+      says('ok'),
+    ])
+    await s.send('the box still resets to 10')
+    await s.send('it is still happening')
+    const last = requests.at(-1)!
+    assert.equal(userTexts(last)[1], `${NOTE}\n${NOTHING_RAN}\n\nit is still happening`)
+  })
+
+  test('a reply that ran nothing and claims nothing gets no log', async () => {
+    const { s, requests } = session([says('Set the env var first, then start the dev server.'), says('ok')])
+    await s.send('how do I log in?')
+    await s.send('thanks')
+    assert.equal(userTexts(requests.at(-1)!)[1], 'thanks')
   })
 
   test('a run that only read sends no log', async () => {

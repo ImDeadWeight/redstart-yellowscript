@@ -62,10 +62,14 @@ function render(preamble: string, sections: readonly Section[]): string {
 /** The notes with `section` replaced by `body` (added at the end if new);
  *  an empty body removes it. Section names match case-insensitively. */
 export function replaceSection(text: string, section: string, body: string): string {
-  const { preamble, sections } = parseNotes(text)
+  const parsed = parseNotes(text)
   const key = section.trim().toLowerCase()
-  const at = sections.findIndex((s) => s.title.toLowerCase() === key)
-  const cleaned = body.trim()
+  const same = (s: Section) => s.title.toLowerCase() === key
+  const at = parsed.sections.findIndex(same)
+  // Every later section of the same name goes: a file that already holds a
+  // duplicate (written before sectionBody existed) heals on the next write.
+  const sections = parsed.sections.filter((s, i) => i === at || !same(s))
+  const cleaned = sectionBody(section, body)
   if (cleaned === '') {
     if (at >= 0) sections.splice(at, 1)
   } else if (at >= 0) {
@@ -73,7 +77,25 @@ export function replaceSection(text: string, section: string, body: string): str
   } else {
     sections.push({ title: section.trim(), body: cleaned })
   }
-  return render(preamble, sections)
+  return render(parsed.preamble, sections)
+}
+
+/**
+ * The text as a section's body. A model passed `## How to run and check\n…`
+ * as the text of that section (phoenix-jetlag-webapp, 2026-12-08): stored
+ * as is, the file read back as two sections of that name, later writes
+ * replaced only the first, and the stale second went out on every request.
+ * A repeated heading at the top is dropped; any other `## ` line becomes
+ * `### `, so a body can never split into sections of its own.
+ */
+function sectionBody(section: string, body: string): string {
+  const lines = body.replace(/\r\n/g, '\n').trim().split('\n')
+  const first = /^#{1,6}\s+(.+?)\s*$/.exec(lines[0] ?? '')
+  if (first && first[1]!.toLowerCase() === section.trim().toLowerCase()) lines.shift()
+  return lines
+    .map((line) => line.replace(/^##(\s)/, '###$1'))
+    .join('\n')
+    .trim()
 }
 
 /**

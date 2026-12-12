@@ -59,11 +59,17 @@ export function original(taskDir, rel) {
  */
 export async function checkPageHeadless(url, { steps, evaluate, waitMs = 1_500 } = {}) {
   const { findBrowser } = await import(new URL('../../../src/browser/cdp.ts', import.meta.url).href)
-  const { checkPage } = await import(new URL('../../../src/browser/page-check.ts', import.meta.url).href)
+  const { checkPage, profilesRemoved } = await import(new URL('../../../src/browser/page-check.ts', import.meta.url).href)
   const { parseSteps } = await import(new URL('../../../src/tools/page-steps.ts', import.meta.url).href)
   const browser = findBrowser()
   if (!browser) return null
   const parsed = parseSteps(steps)
   if (parsed.error) throw new Error(parsed.error)
-  return checkPage({ url, browser, waitMs, screenshot: false, steps: parsed.steps, ...(evaluate ? { evaluate } : {}) })
+  try {
+    return await checkPage({ url, browser, waitMs, screenshot: false, steps: parsed.steps, ...(evaluate ? { evaluate } : {}) })
+  } finally {
+    // pass() and fail() end with process.exit(), which would cut the browser
+    // profile's removal short and leave it in the temp folder.
+    await profilesRemoved()
+  }
 }

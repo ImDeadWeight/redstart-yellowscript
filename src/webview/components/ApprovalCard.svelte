@@ -84,8 +84,9 @@
           </div>
           {#if open[i]}
             {@const d = lines(file.diff)}
-            <pre class="diff">{#each d.shown as line, n (n)}<span class={kindOf(line)}>{line || ' '}</span>
-{/each}</pre>
+            <!-- No newline between the spans: each is a block already, and a
+                 newline inside <pre> would draw a blank line after every line. -->
+            <pre class="diff">{#each d.shown as line, n (n)}<span class={kindOf(line)}>{line || ' '}</span>{/each}</pre>
             {#if d.hidden > 0}
               <p class="more">{d.hidden} more lines — open the diff to see them all.</p>
             {/if}

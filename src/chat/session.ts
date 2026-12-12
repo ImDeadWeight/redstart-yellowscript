@@ -39,10 +39,10 @@ import { parseArtifactLines } from '../agent/agent-core.ts'
 import { artifactCardsFrom, mergeCards } from './artifact-cards.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
 import type { ToolContext, ToolEffect } from '../tools/types.ts'
-import { FULL_LOGS_KEPT, NOTHING_RAN, RUN_LOG_NOTE, collapsedRunLog, formatRunLog } from './run-log.ts'
+import { FULL_LOGS_KEPT, NOTHING_RAN, RUN_LOG_NOTE, collapsedRunLog, formatRunLog, withUnfinishedLine } from './run-log.ts'
 import { claimsDone, withoutCopiedTail } from '../agent/phantom-call.ts'
 import { userContent } from './attachments.ts'
-import { appendPart } from './turn-parts.ts'
+import { appendPart, deliveredSaid, setSaid, type SaidState } from './turn-parts.ts'
 
 /** Outbound protocol messages, before the owning conversation's id is tagged
  *  on. Distributes the `conversationId` omission across the union so callers can
@@ -138,6 +138,12 @@ export class ChatSession {
   /** Prompts waiting behind a turn that is still streaming. Drained in order
    *  when the turn finishes, so a user can line up several asks per tab. */
   private pending: { id: string; prompt: string; workflow?: { name: string; title: string }; attachments?: AttachmentView[] }[] = []
+  /** Messages the person sent while the agent loop runs, not yet given to it
+   *  (they join its next request: steering). */
+  private steers: { id: string; text: string }[] = []
+  /** The turn whose agent loop is running and can take a steer; null when
+   *  none can (idle, or a run without tools, which has no next request). */
+  private steerable: ChatMessageView | null = null
   /** The conversation's update_plan checklist. Kept by the model through the
    *  loop's plan port; saved with the conversation; cleared by the person. */
   private plan: PlanStepView[] | null = null
@@ -347,10 +353,11 @@ export class ChatSession {
   /** Stop the running turn. Whatever streamed so far stays on screen — the user
    *  asked it to stop, not to throw the answer away. */
   /**
-   * Stop: the running turn, and the queue behind it. Queued messages are not
-   * sent; their text goes back to the composer, so nothing typed is lost. Stop
-   * that only ended the current turn let the next queued one start at once,
-   * and it read as Stop not working.
+   * Stop: the running turn, and the queue behind it. Queued messages, and
+   * messages sent mid-run that the run had not taken yet, are not sent; their
+   * text goes back to the composer, so nothing typed is lost. Stop that only
+   * ended the current turn let the next queued one start at once, and it read
+   * as Stop not working.
    *
    * The session stays busy until the turn has actually unwound (runTurn's
    * finally clears the controller and reports it), so the Stop button does
@@ -362,8 +369,13 @@ export class ChatSession {
     if (this.question) this.answer(this.question.view.id, null)
     this.approvals.denyAll()
     this.continueAtLimit(false)
+    const unsaid = this.withdrawSteers()
+    if (unsaid.length > 0 && this.pending.length === 0) {
+      this.emit({ type: 'composerText', text: unsaid.join('\n\n') })
+      this.deps.onPersist?.()
+    }
     if (this.pending.length > 0) {
-      const text = this.pending.map((p) => p.prompt).filter(Boolean).join('\n\n')
+      const text = [...unsaid, ...this.pending.map((p) => p.prompt)].filter(Boolean).join('\n\n')
       this.pending = []
       // The greyed bubbles go: the transcript is what was actually sent.
       this.emit({ type: 'conversation', messages: this.snapshot(), state: this.state() })
@@ -384,7 +396,12 @@ export class ChatSession {
    * a user can start a long ask and line up the next one in another tab or
    * below. Queued prompts drain in order as each turn finishes.
    */
-  async send(text: string, workflow?: { name: string; title: string }, attachments?: AttachmentView[]): Promise<void> {
+  async send(
+    text: string,
+    workflow?: { name: string; title: string },
+    attachments?: AttachmentView[],
+    how: 'steer' | 'queue' = 'steer',
+  ): Promise<void> {
     const prompt = text.trim()
     const attached = attachments?.length ? attachments.map((a) => ({ ...a })) : null
     if (!prompt && !attached) return
@@ -399,6 +416,13 @@ export class ChatSession {
     if (this.question && !workflow && !attached) {
       // On a several-question card it is one reply to all of them.
       this.answer(this.question.view.id, { text: prompt })
+      return
+    }
+
+    // Mid-run, a plain message joins the running task at its next step
+    // (steering). Alt+Enter, a workflow or attachments wait for it to end.
+    if (this.busy && how === 'steer' && this.steerable && !workflow && !attached) {
+      this.addSteer(prompt)
       return
     }
 
@@ -425,6 +449,51 @@ export class ChatSession {
       this.emit({ type: 'message', message: { id: next.id, role: 'user', content: next.prompt, pending: false, ...nextExtra } })
       await this.runTurn({ id: next.id, role: 'user', content: next.prompt, ...nextExtra })
     }
+  }
+
+  /**
+   * Send now: a queued prompt joins the running task at its next step instead
+   * of waiting for it to end. False when it cannot (gone, a workflow or
+   * attachments, or no run that takes messages).
+   */
+  steerQueued(id: string): boolean {
+    const at = this.pending.findIndex((p) => p.id === id)
+    const queued = this.pending[at]
+    if (!queued || queued.workflow || queued.attachments || !this.steerable) return false
+    this.pending.splice(at, 1)
+    this.emit({ type: 'message/removed', id })
+    this.addSteer(queued.prompt)
+    return true
+  }
+
+  /** A message sent mid-run: shown in the running turn, waiting for its next step. */
+  private addSteer(text: string): void {
+    const turn = this.steerable
+    if (!turn) return
+    const id = this.nextId()
+    this.steers.push({ id, text })
+    this.markSaid(turn, id, text, 'waiting')
+  }
+
+  /** The loop's steering port: what arrived since its last request, now delivered. */
+  private takeSteers(turn: ChatMessageView): string[] {
+    const taken = this.steers.splice(0)
+    for (const s of taken) this.markSaid(turn, s.id, s.text, 'delivered')
+    return taken.map((s) => s.text)
+  }
+
+  /** Take back what the run never took: its parts go, its text is returned. */
+  private withdrawSteers(): string[] {
+    const turn = this.steerable
+    const left = this.steers.splice(0)
+    if (turn) for (const s of left) this.markSaid(turn, s.id, s.text, 'withdrawn')
+    return left.map((s) => s.text)
+  }
+
+  private markSaid(turn: ChatMessageView, id: string, text: string, state: SaidState): void {
+    turn.parts = setSaid(turn.parts, id, text, state)
+    this.emit({ type: 'turn/said', id: turn.id, saidId: id, text, state })
+    this.deps.onPersist?.()
   }
 
   /**
@@ -499,6 +568,8 @@ export class ChatSession {
       // either way, which is the whole reason the loop returns a
       // StreamResult-shaped object.
       const registry = this.deps.tools?.() ?? null
+      // Only a run with tools has a next request to give a message to.
+      if (registry) this.steerable = turn
       const result = registry
         ? await runAgentLoop({
             client,
@@ -526,6 +597,7 @@ export class ChatSession {
             diagnosticsAfterWrite: this.deps.diagnosticsAfterWrite,
             ...(this.deps.maxTurns ? { maxIterations: this.deps.maxTurns() } : {}),
             stagnation: this.deps.stagnation?.(),
+            steering: { take: () => this.takeSteers(turn) },
             handlers: {
               ...handlers,
               // A stagnation recovery: a line in the timeline, an entry in the run log.
@@ -664,6 +736,16 @@ export class ChatSession {
         await this.deps.onUnauthorized()
       }
     } finally {
+      // Sent mid-run but never taken (the run answered first, or failed): it
+      // goes next, as an ordinary message, ahead of anything queued with
+      // Alt+Enter. Stop has already taken these back to the composer.
+      const unsaid = this.withdrawSteers()
+      this.steerable = null
+      if (unsaid.length) {
+        const next = unsaid.map((prompt) => ({ id: this.nextId(), prompt }))
+        this.pending.unshift(...next)
+        for (const n of next) this.emit({ type: 'message', message: { id: n.id, role: 'user', content: n.prompt, pending: true } })
+      }
       // The turn ended: seal the drafts it wrote into revisions (artifacts plan
       // D7). This client has no Nest conversation, so its drafts are held
       // under none. Never blocks: Nest seals an idle draft itself.
@@ -775,12 +857,14 @@ export class ChatSession {
     /** Run logs owed to the next user message. */
     const logs: string[] = []
 
-    for (const message of this.messages) {
+    this.messages.forEach((message, index) => {
       if (message.role === 'assistant') {
         assistantIndex++
-        const log = message.run?.length
-          ? assistantIndex >= fullFrom ? formatRunLog(message.run) : collapsedRunLog(message.run)
-          : null
+        const full = assistantIndex >= fullFrom
+        let log = message.run?.length ? (full ? formatRunLog(message.run) : collapsedRunLog(message.run)) : null
+        // A run that was stopped or failed says so, so the next message does
+        // not take it for finished. Only while its log is shown in full.
+        if (full && !message.streaming) log = withUnfinishedLine(log, message)
         // What the run did is real even when the turn failed. It rides on
         // the next user message, never in the assistant's own words: a model
         // that sees the log as something it said writes one itself, and did,
@@ -788,22 +872,27 @@ export class ChatSession {
         if (log) logs.push(log)
         // A failed turn's text stays out (replaying an error teaches the model
         // to imitate it).
-        if (message.error) continue
+        if (message.error) return
         const content = replayText(message)
         // A reply that ran nothing and said work was done gets a log too,
         // saying so: otherwise the claim is replayed unopposed and imitated.
         if (!message.tools?.length && claimsDone(content)) logs.push(NOTHING_RAN)
         const reasoning = INCLUDE_REASONING_IN_CONTEXT ? message.reasoning : undefined
-        if (!content && !reasoning) continue
+        if (!content && !reasoning) return
         const entry: ChatCompletionRequest['messages'][number] = { role: 'assistant', content }
         if (reasoning) entry.reasoning_content = reasoning
         messages.push(entry)
       } else {
         let content = userContent(message.content, message.attachments, vision)
         if (logs.length) content = prependText(content, runLogNote(logs.splice(0)))
+        // What the person sent while the reply to this ran stays with this
+        // message, in order, so a later turn still knows it was asked for.
+        const next = this.messages[index + 1]
+        const said = next?.role === 'assistant' && !next.streaming ? deliveredSaid(next.parts) : []
+        if (said.length) content = appendText(content, `${SAID_REPLAY_NOTE}\n${said.join('\n\n')}`)
         messages.push({ role: 'user', content })
       }
-    }
+    })
     // A run log with no user message after it (not the usual send) still goes.
     if (logs.length) messages.push({ role: 'user', content: runLogNote(logs) })
 
@@ -869,6 +958,15 @@ function sameText(a: string, b: string): boolean {
 /** The run logs owed to a user message, said to be Yellowscript's. */
 function runLogNote(logs: readonly string[]): string {
   return `${RUN_LOG_NOTE}\n${logs.join('\n\n')}`
+}
+
+/** Above what the person sent mid-run, when a later turn replays it. */
+export const SAID_REPLAY_NOTE = '(Sent while you were working on this:)'
+
+/** A user message's content with `text` after a blank line. */
+function appendText(content: RequestContent, text: string): RequestContent {
+  if (typeof content === 'string') return `${content}\n\n${text}`
+  return [...content, { type: 'text', text }]
 }
 
 /** `text` and a blank line before a user message's content. */

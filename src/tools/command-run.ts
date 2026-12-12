@@ -204,9 +204,12 @@ export interface RunOptions {
   inputWaitMs?: number
   /** The child, once started: for whoever tracks it. */
   onSpawn?: (child: ChildProcess) => void
+  /** Written to the child's stdin, which is then closed: ys_run_script's
+   *  code for `python -` / `node -`. Absent: stdin is not connected. */
+  stdin?: string
 }
 
-export function spawnShell(command: string, cwd: string, env?: Record<string, string>): ChildProcess {
+export function spawnShell(command: string, cwd: string, env?: Record<string, string>, withStdin = false): ChildProcess {
   return spawn(command, {
     cwd,
     shell: true,
@@ -214,7 +217,7 @@ export function spawnShell(command: string, cwd: string, env?: Record<string, st
     windowsHide: true,
     // Its own process group on POSIX, so killTree can end the whole tree.
     detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [withStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
 }
 
@@ -287,8 +290,14 @@ export function runCommandLine(options: RunOptions): Promise<CommandRun> {
   return new Promise((resolve) => {
     let child: ChildProcess
     try {
-      child = spawnShell(options.command, options.cwd, Object.keys(env).length ? env : undefined)
+      child = spawnShell(options.command, options.cwd, Object.keys(env).length ? env : undefined, options.stdin !== undefined)
       options.onSpawn?.(child)
+      if (options.stdin !== undefined && child.stdin) {
+        // A program that exits before reading it all closes the pipe: that is
+        // its exit to report, not an error of ours.
+        child.stdin.on('error', () => {})
+        child.stdin.end(options.stdin)
+      }
     } catch (err) {
       resolve({ exitCode: null, signal: null, stdout: '', stderr: '', durationMs: 0, timedOut: false, spawnError: err instanceof Error ? err.message : String(err) })
       return

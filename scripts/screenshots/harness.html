@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Yellowscript</title>
+<style>
+  /* VS Code "Dark Modern" theme variables, as a webview receives them. */
+  html {
+    --vscode-font-family: "Segoe WPC", "Segoe UI", sans-serif;
+    --vscode-font-size: 13px;
+    --vscode-editor-font-family: Consolas, "Courier New", monospace;
+    --vscode-editor-font-size: 14px;
+    --vscode-foreground: #cccccc;
+    --vscode-descriptionForeground: #9d9d9d;
+    --vscode-errorForeground: #f85149;
+    --vscode-editor-background: #1f1f1f;
+    --vscode-sideBar-background: #1f1f1f;
+    --vscode-editorWidget-background: #202020;
+    --vscode-quickInput-background: #222222;
+    --vscode-widget-border: #313131;
+    --vscode-widget-shadow: rgba(0, 0, 0, 0.36);
+    --vscode-panel-border: #2b2b2b;
+    --vscode-input-background: #313131;
+    --vscode-input-border: #3c3c3c;
+    --vscode-input-foreground: #cccccc;
+    --vscode-input-placeholderForeground: #989898;
+    --vscode-inputValidation-warningBackground: #352a05;
+    --vscode-inputValidation-warningBorder: #b89500;
+    --vscode-inputValidation-errorBackground: #5a1d1d;
+    --vscode-inputValidation-errorBorder: #be1100;
+    --vscode-textCodeBlock-background: #2b2b2b;
+    --vscode-textBlockQuote-background: #2b2b2b;
+    --vscode-textLink-foreground: #4daafc;
+    --vscode-list-hoverBackground: #2a2d2e;
+    --vscode-toolbar-hoverBackground: rgba(90, 93, 94, 0.31);
+    --vscode-badge-background: #616161;
+    --vscode-badge-foreground: #f8f8f8;
+    --vscode-button-foreground: #ffffff;
+    --vscode-button-border: rgba(255, 255, 255, 0.07);
+    --vscode-button-secondaryBackground: #313131;
+    --vscode-button-secondaryForeground: #cccccc;
+    --vscode-button-secondaryHoverBackground: #3c3c3c;
+    --vscode-editorWarning-foreground: #cca700;
+    --vscode-charts-green: #89d185;
+    --vscode-testing-iconPassed: #73c991;
+    --vscode-gitDecoration-addedResourceForeground: #81b88b;
+    --vscode-gitDecoration-modifiedResourceForeground: #e2c08d;
+    --vscode-gitDecoration-deletedResourceForeground: #c74e39;
+    --vscode-diffEditor-insertedLineBackground: rgba(155, 185, 85, 0.2);
+    --vscode-diffEditor-removedLineBackground: rgba(255, 0, 0, 0.2);
+    --vscode-terminal-background: #181818;
+    --vscode-terminal-foreground: #cccccc;
+    --vscode-terminal-ansiGreen: #0dbc79;
+  }
+  body { background: var(--vscode-editor-background); color: var(--vscode-foreground);
+         font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
+</style>
+<link href="../../media/chat.css" rel="stylesheet">
+<link href="../../dist/webview.css" rel="stylesheet">
+<script>
+  // The fake extension host: answers `ready` with the scene the URL names.
+  const scene = new URLSearchParams(location.search).get('scene')
+  window.__posted = []
+  window.acquireVsCodeApi = () => ({
+    postMessage(msg) {
+      window.__posted.push(msg)
+      if (msg.type === 'ready') setTimeout(() => {
+        for (const m of window.SCENES[scene]()) window.postMessage(m, '*')
+        setTimeout(() => { window.__rendered = true }, 300)
+      }, 0)
+    },
+    getState() { return {} },
+    setState() {},
+  })
+</script>
+<script src="scenes.js"></script>
+</head>
+<body class="vscode-dark">
+<div id="app"></div>
+<script src="../../dist/webview.js"></script>
+</body>
+</html>

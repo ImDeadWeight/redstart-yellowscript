@@ -66,15 +66,39 @@ export interface Sessions {
   drop(id: string): void
   /** The window is closing: cancel every run. */
   abortAll(): void
+  /** Stop every chat's run, keeping the chats (the "Stop All Chats" command). */
+  stopAll(): number
+  /** The chats with a run going, oldest tab first. */
+  running(): { id: string; title: string }[]
   /**
    * Send to the conversation on a surface (opening one if it has none), and
    * title a new chat from its first prompt, or from the workflow it ran.
    */
-  send(surface: Surface, text: string, workflow?: { name: string; title: string }, attachments?: AttachmentView[]): void
+  send(
+    surface: Surface,
+    text: string,
+    workflow?: { name: string; title: string },
+    attachments?: AttachmentView[],
+    how?: 'steer' | 'queue',
+  ): void
   /** The snapshot a view shows around a conversation (null: none on it). */
   snapshot(id: string | null): SessionSnapshot
   /** The conversation waiting on the person longest, if any. */
   firstWaiting(): string | null
+}
+
+/**
+ * What Stop says when other chats are still running, or null when none are.
+ * Stop ends the run of the chat it was pressed in, by design (each tab owns
+ * its run). In Jetlag (2026-12-09) a run in another tab kept writing after
+ * Stop, and read as Stop not working.
+ */
+export function stillRunningNotice(others: ReadonlyArray<{ title: string }>): string | null {
+  if (others.length === 0) return null
+  const names = others.slice(0, 3).map((o) => `“${o.title}”`).join(', ')
+  const more = others.length > 3 ? ` and ${others.length - 3} more` : ''
+  const which = others.length === 1 ? `Another chat is still running: ${names}.` : `Other chats are still running: ${names}${more}.`
+  return `Stopped this chat. ${which} Stop it in its own tab, or run "Yellowscript: Stop All Chats".`
 }
 
 export function createSessions(deps: SessionsDeps): Sessions {
@@ -229,8 +253,22 @@ export function createSessions(deps: SessionsDeps): Sessions {
       for (const session of sessions.values()) session.abort()
       sessions.clear()
     },
+    stopAll() {
+      let stopped = 0
+      for (const session of sessions.values()) {
+        if (!session.busy) continue
+        session.abort()
+        stopped++
+      }
+      return stopped
+    },
+    running() {
+      return [...sessions]
+        .filter(([, session]) => session.busy)
+        .map(([id]) => ({ id, title: conversations.get(id)?.title || 'New chat' }))
+    },
 
-    send(surface, text, workflow, attachments) {
+    send(surface, text, workflow, attachments, how) {
       const conversationId = views.conversationOn(surface)
       // Sent, so no longer a draft. Cleared here rather than trusting the
       // webview's follow-up, which could land after a save below.
@@ -246,7 +284,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
           conversations.save(conv)
         }
       }
-      const finished = get(conversationId).send(text, workflow, attachments)
+      const finished = get(conversationId).send(text, workflow, attachments, how)
       views.conversationsChanged()
       views.sessionsChanged()
       void finished.then(() => {

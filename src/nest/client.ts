@@ -33,6 +33,7 @@ import {
   type StreamTimings,
   type ToolCallDelta,
 } from './streaming.ts'
+import { CLIENT_APP_ID } from './mcp-host.ts'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -220,6 +221,23 @@ export class NestClient {
     return this.request<McpServersResponse>('/redstart/mcp-servers', signal ? { signal } : {})
   }
 
+  /**
+   * One of the caller's files on the Nest, as bytes (GET /files/download, the
+   * route chat-ui fetches a linked image from). Null when it is missing or
+   * refused: a picture the model cannot see is not an error to the caller.
+   */
+  async downloadFile(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+    const headers = new Headers()
+    if (this.credential) headers.set('Authorization', `Bearer ${credentialValue(this.credential)}`)
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const res = await this.doFetch(`${this.baseUrl}/files/download?path=${encodeURIComponent(path)}`, {
+      headers,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!res.ok) return null
+    return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? '' }
+  }
+
   // --- Projects -------------------------------------------------------------
 
   /** The signed-in account's Nest projects (owner-only until sharing lands). */
@@ -265,7 +283,10 @@ export class NestClient {
       response = await this.doFetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ ...request, stream: true }),
+        // redstart_client: which Redstart app this is, so Nest's placement
+        // rule (connector-contract §5) knows Yellowscript by declaration and
+        // not only by its ys_* tool names. Nest consumes it; it only narrows.
+        body: JSON.stringify({ ...request, redstart_client: CLIENT_APP_ID, stream: true }),
         ...(signal ? { signal } : {}),
       })
     } catch (err) {

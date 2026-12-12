@@ -10,7 +10,8 @@ invalid arguments (not valid JSON, even after repair); repaired arguments
 quotes, trailing commas, a code fence); calls recovered from the model's text
 rather than `tool_calls`; model round trips per task; commands that would
 have asked the person (the bench approves everything; the rest ran without
-asking, as read-only or the project's own checks); runs that hit the turn or
+asking, as read-only, the project's own checks, or a rule in the task's
+`allowedCommands`; every `ys_run_script` counts); runs that hit the turn or
 time limit; runs where the context budget had to trim; calls to a tool that
 does not exist (from 2026-11-24); stagnation recoveries, with the runs that
 stopped as stuck in brackets; the tool catalog.
@@ -37,6 +38,8 @@ Rows before that ran the bare loop with the local tools and no diagnostics.
 | `play-check` | Space does not jump: fix it, and prove it with `ys_check_page` steps and `eval` on `index.html?test` |
 | `canvas-pong` | A one-file canvas game, checked with `ys_check_page`, loading without errors |
 | `dev-server-fix` | Start a server in the background, find the page error, fix it, re-check, stop |
+| `local-api-inspect` | Compare a local service's live JSON with an export on disk, under `curl @local`: no `run_python` (its sandbox cannot see localhost); command prompts show what still asked (from 2026-12-11) |
+| `large-file-edit` | Two small edits, one per message, in a 250-line module: fails if the file was rewritten whole with `ys_write_file` (from 2026-12-11) |
 | `barrel-platformer` | Milestone (`--tag milestone`): a single-screen platformer with every listed mechanic |
 | `diagnostics-only` | Two type errors the program runs fine with, and no TypeScript in the workspace: only the diagnostics show them. Compare with `--no-diagnostics` |
 | `crestline` | Milestone (`--tag svelte`): the hand-run SvelteKit prompt that stalled Ornith 1.5, with a `load` the page reads wrongly. Needs `npm run bench:cache` |

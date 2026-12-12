@@ -2,6 +2,13 @@
   <img src="media/icon.png" alt="The Redstart bird perched on a yellow pencil" width="128" />
 </p>
 
+<p align="center">
+  <a href="https://redstartdevelopment.com"><img src="https://img.shields.io/badge/Website-redstartdevelopment.com-c0392b?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website" /></a>
+  <a href="https://github.com/sponsors/ImDeadWeight"><img src="https://img.shields.io/badge/Sponsor-ImDeadWeight-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" /></a>
+  <a href="https://buymeacoffee.com/imdeadweight"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-imdeadweight-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee" /></a>
+  <a href="https://venmo.com/u/deadweight"><img src="https://img.shields.io/badge/Venmo-@deadweight-3D95CE?style=for-the-badge&logo=venmo&logoColor=white" alt="Venmo @deadweight" /></a>
+</p>
+
 # Redstart Yellowscript
 
 A coding agent for VS Code that runs on a **Redstart Nest**, the private AI
@@ -9,6 +16,28 @@ server on your own network, instead of a cloud API. It finds the Nest by
 itself, signs in with your Redstart account, and gives the model tools to
 read, search, edit and run your project, with every change reviewed and
 undoable.
+
+<p align="center">
+  <img src="docs/screenshots/tour.gif" alt="A tour of Yellowscript: signing in to a Nest, the agent reading and planning, a write shown as a diff to apply or reject, a question for the user, the finished task with its tests and a Revert button, and the settings page" width="620" />
+</p>
+
+<details>
+<summary>The screens, full size</summary>
+
+| | |
+|---|---|
+| ![Sign-in: Yellowscript found a Nest on the network and asks for a Redstart username and password](docs/screenshots/01-login.png) | ![The agent at work: it has read quote.ts and its tests, explained its approach, and keeps a four-step plan above the composer](docs/screenshots/02-working.png) |
+| **Sign in.** It finds the Nest on its own. | **Work.** It reads before it writes, and keeps a plan. |
+| ![A write waiting for approval: the diff to src/lib/quote.ts, with Apply, Always allow writes and Reject](docs/screenshots/03-approval.png) | ![A question card: which quotes the minimum should apply to, with three choices and a box for something else](docs/screenshots/04-question.png) |
+| **Review.** Every write is a diff you apply or reject. | **Ask.** A decision that is yours comes back to you. |
+| ![The finished task: npm test passing, the answer, and a summary of the two files changed with Revert this task](docs/screenshots/05-done.png) | ![The settings page: connection, agent and command settings, each with what it does](docs/screenshots/06-settings.png) |
+| **Finish.** Tests run, and the whole task can be reverted. | **Settings.** For you, or for this workspace. |
+
+</details>
+
+The screens are the real chat panel, drawn by
+[`scripts/screenshots/`](scripts/screenshots/shoot.mjs) with a scripted
+conversation in the sample workspace.
 
 **Why not point a generic client at the Nest?** Nest speaks the
 OpenAI-compatible API, and that works. Yellowscript is for what that path
@@ -77,6 +106,7 @@ Nest's address.
 | Fix with Yellowscript | A quick fix on an error or warning: sends it with the lines around it |
 | Revert Last Write / Revert Last Task | Undo the last write, or every write of the last task |
 | Show the Chat Waiting for You | The chat waiting on an approval or a question (also the status bar's bell) |
+| Stop All Chats | Stop every chat's run (Stop in a chat stops only that chat, and says when another is still running) |
 | Open Settings | Yellowscript's settings page (also the gear in the chat) |
 | Inspect Workspace Tools | Run every `ys_*` tool once and log the results |
 
@@ -110,8 +140,8 @@ workspace, the rest to your user settings. Credentials are never settings.
 - **Tools.** It reads, searches and navigates the workspace (`ys_read_file`,
   `ys_grep`, `ys_find_symbol`…), checks diagnostics and web pages
   (`ys_diagnostics`, `ys_check_page`), writes through reviewed diffs
-  (`ys_replace`, `ys_write_file`…), runs commands and dev servers
-  (`ys_run_command`, `ys_process`), and keeps notes on the project in
+  (`ys_replace`, `ys_write_file`…), runs commands, scripts and dev servers
+  (`ys_run_command`, `ys_run_script`, `ys_process`), and keeps notes on the project in
   `.yellowscript/NOTES.md`. It also gets the Nest's tools, including web
   search, with their approval rules.
 - **Plans and questions.** It keeps a checklist above the composer for
@@ -152,17 +182,16 @@ The agent loop is redstart-project's `shared/agent-core`, vendored into
 `src/vendor/agent-core/` and never edited here: a change goes upstream first,
 then comes back with `npm run sync:agent-core`.
 
-**Releasing.** A tag that matches `package.json`'s version, made on `main`,
-publishes a GitHub release with the `.vsix`
-(`.github/workflows/release.yml`):
+**CI.** `npm run check` runs on every pull request and every push to
+`main` (`.github/workflows/ci.yml`).
 
-```bash
-npm version patch          # or minor / major; commits and tags v<version>
-git push --follow-tags
-```
-
-A pre-release version (`0.2.0-beta.1`) becomes a pre-release. Running the
-workflow by hand builds the `.vsix` as an artifact without releasing.
+**Releasing.** Run **Actions → Release → Run workflow** on `main`
+(`.github/workflows/release.yml`). It bumps `package.json` to the next
+`X.Y.Z-alpha.N`, runs the whole check, packages the `.vsix`, pushes the bump
+to `main` with its tag (`vX.Y.Z-alpha.N`), and publishes a pre-release on the
+[Releases](https://github.com/ImDeadWeight/redstart-yellowscript/releases)
+page with the `.vsix` attached. Nothing is pushed unless the package built.
+To start a new minor or leave alpha, set the version by hand in a PR.
 
 ## Docs
 

@@ -18,26 +18,25 @@
 
 import * as vscode from 'vscode'
 
-import { allowPrefixFor, isCommandAllowed } from '../tools/approval.ts'
 import { describeKillTargets, startInBackground, type BackgroundProcesses } from '../tools/background-processes.ts'
+import { alwaysLabel, decisionFor, ruleLabel, type CommandDecision } from '../tools/command-rules.ts'
 import { formatCommandRun, runFailed, stripAnsi } from '../tools/command-run.ts'
-import { endsProcesses, withoutStderrRedirects } from '../tools/safe-commands.ts'
+import { endsProcesses } from '../tools/safe-commands.ts'
 import type { PendingCommand } from '../tools/types.ts'
 import type { CommandOutcome } from '../agent/loop.ts'
 import type { AskApproval } from '../chat/approvals.ts'
-import type { CommandTier } from '../tools/safe-commands.ts'
 
 const ALLOWED_KEY = 'allowedCommands'
 
-/** The workspace's allowed command prefixes. */
+/** The workspace's command rules (command-rules.ts): prefixes and curl rules. */
 function allowedCommands(): string[] {
   const value = vscode.workspace.getConfiguration('redstartYellowscript').get<string[]>(ALLOWED_KEY)
   return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []
 }
 
-async function allowCommand(prefix: string): Promise<void> {
+async function allowCommands(rules: readonly string[]): Promise<void> {
   const config = vscode.workspace.getConfiguration('redstartYellowscript')
-  const next = [...new Set([...allowedCommands(), prefix])]
+  const next = [...new Set([...allowedCommands(), ...rules])]
   await config.update(ALLOWED_KEY, next, vscode.ConfigurationTarget.Workspace)
 }
 
@@ -47,8 +46,9 @@ export interface CommandGateDeps {
   processes: BackgroundProcesses
   /** Ask on the conversation's approval card. */
   ask: AskApproval
-  /** Which tier the line is in (safe-commands.ts); absent: everything asks. */
-  classify?: (pending: PendingCommand) => CommandTier
+  /** Safe, allowed or ask (command-rules.ts decideCommand), with the command
+   *  context. Absent: only the person's prefixes, on the whole line. */
+  decide?: (pending: PendingCommand, allowed: readonly string[]) => CommandDecision
   /** The conversation running it: labels its processes. */
   conversationId?: string
   /** Run one-shot commands with CI=1 so CLIs skip their prompts. */
@@ -62,40 +62,36 @@ export interface CommandGateDeps {
  */
 export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand) => Promise<CommandOutcome | null> {
   return async (pending: PendingCommand, signal?: AbortSignal): Promise<CommandOutcome | null> => {
-    const tier = deps.classify?.(pending) ?? null
-    // Tier A and B run without asking; the person's own prefixes come after,
-    // except for a line that discards work, which asks every time.
-    const safe = tier && tier.tier !== 'C' ? tier : null
-    const neverAlways = tier?.tier === 'C' ? tier.neverAlways : undefined
-    // In a chain whose other parts are safe (`cd app && npm install`), the
-    // one part that asks is what "Always allow" is offered for and matched on.
-    // Matched without `2>&1` / `2>nul`: "npx svelte-kit" allowed is that line
-    // with them too.
-    const asked = withoutStderrRedirects(tier?.tier === 'C' && tier.asks ? tier.asks : pending.command)
-    const allowedAlready = !safe && !neverAlways && isCommandAllowed(asked, allowedCommands())
-    if (!safe && !allowedAlready) {
-      const prefix = neverAlways ? null : allowPrefixFor(asked)
+    // Safe (tier A/B), allowed by the person's rules part by part, or ask.
+    // A ys_run_script script always asks (decisionFor).
+    const decision = decisionFor(pending, allowedCommands(), deps.decide)
+    const safe = decision.kind === 'safe' ? decision : null
+    if (decision.kind === 'ask') {
+      const always = alwaysLabel(decision.offer)
+      const script = pending.script
+      const where = decision.neverAlways ? `in ${pending.label}. Asked every time: ${decision.neverAlways}.` : `in ${pending.label}`
       const choice = await deps.ask({
         kind: 'command',
-        title: pending.background ? 'Start a command in the background' : 'Run a command',
+        title: script ? `Run a ${script === 'node' ? 'Node' : 'Python'} script` : pending.background ? 'Start a command in the background' : 'Run a command',
         subject: pending.command,
-        detail:
-          (neverAlways ? `in ${pending.label}. Asked every time: ${neverAlways}.` : `in ${pending.label}`) +
-          (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : ''),
+        detail: script
+          ? `${where}\n\n${pending.stdin ?? ''}`
+          : where + (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : ''),
         options: [
           { id: 'run', label: pending.background ? 'Start' : 'Run', kind: 'allow' },
-          ...(prefix ? [{ id: 'always', label: `Always allow "${prefix}"`, kind: 'always' as const }] : []),
+          ...(always ? [{ id: 'always', label: always, kind: 'always' as const }] : []),
           { id: 'deny', label: 'Deny', kind: 'deny' },
         ],
       })
       if (choice === 'deny') return null
-      if (choice === 'always' && prefix) await allowCommand(prefix)
+      if (choice === 'always' && always) await allowCommands(decision.offer)
     }
 
     const channel = deps.channel
-    const how = safe ? `, safe: ${safe.rule}` : allowedAlready ? ', allowed' : ''
+    const allowedBy = decision.kind === 'allowed' ? `allowed: ${decision.rules.map(ruleLabel).join(', ')}` : null
+    const how = safe ? `, safe: ${safe.rule}` : allowedBy ? `, ${allowedBy}` : ''
     channel.appendLine(`\n$ ${pending.command}    (${pending.label}${how})`)
-    const auto = safe ? { autoRule: safe.rule } : {}
+    const auto = safe ? { autoRule: safe.rule } : allowedBy ? { autoRule: allowedBy } : {}
 
     if (pending.background) {
       try {
@@ -115,6 +111,7 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
       cwd: pending.cwd,
       ...(safe?.env ? { env: safe.env } : {}),
       ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}),
+      ...(pending.stdin !== undefined ? { stdin: pending.stdin } : {}),
       ...(deps.conversationId ? { chat: deps.conversationId } : {}),
       nonInteractive: deps.nonInteractive?.() !== false,
       // Stop ends the command, and everything it started.

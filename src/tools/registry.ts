@@ -34,6 +34,7 @@ import { createDiagnosticsTool, type DiagnosticsProvider } from './diagnostics.t
 import { createEditorContextTool, type EditorStateProvider } from './editor-context.ts'
 import { createEditFileTool, createWriteFileTool, nodeWriteFs, type WriteFs } from './write-file.ts'
 import { runCommandTool } from './run-command.ts'
+import { runScriptTool } from './run-script.ts'
 import { createDeleteFileTool, createMoveFileTool, createReplaceTool } from './file-ops.ts'
 import { createProcessTool, legacyProcessCall } from './process-tools.ts'
 import { repairJson, type RepairKind } from './argument-repair.ts'
@@ -41,6 +42,8 @@ import { checkWrite, stricter, type WriteVerdict } from './protected-paths.ts'
 import * as fs from 'node:fs'
 import type { BackgroundProcesses } from './background-processes.ts'
 import { createCheckPageTool, type CheckPageDeps } from './check-page-tool.ts'
+import { viewImageTool } from './view-image.ts'
+import { jobsOf, nestToolJob, NO_NEST, routeNestCall, type NestCallOutcome, type NestRoutes } from './nest-routing.ts'
 
 /** One entry of the OpenAI-compatible `tools` array. */
 export interface ToolPayloadEntry {
@@ -97,6 +100,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
   const symbols = options.symbols ?? null
   const tools: Tool[] = [
     createReadFileTool(symbols),
+    viewImageTool,
     listDirectoryTool,
     createGlobTool(options.ripgrepPath),
     createGrepTool(options.ripgrepPath),
@@ -111,6 +115,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     createMoveFileTool(writeFs),
     createNoteTool(writeFs),
     runCommandTool,
+    runScriptTool,
     ...(options.processes
       ? [createProcessTool(options.processes)]
       : []),
@@ -131,14 +136,15 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     byName.set(name, tool)
   }
 
-  return registryOver(tools, byName, options.unifiedDiff ? [] : [editFile])
+  return registryOver(tools, byName, options.unifiedDiff ? [] : [editFile], NO_NEST)
 }
 
 /**
  * The registry over a tool set. `hidden` tools are not offered to the model
- * but still run when called by name.
+ * but still run when called by name. `nest` is how a `nest:` path reaches the
+ * server (nest-routing.ts); with no Nest merged in, such a path says so.
  */
-function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>, hidden: readonly Tool[]): ToolRegistry {
+function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>, hidden: readonly Tool[], nest: NestRoutes): ToolRegistry {
   const runnable = new Map(byName)
   for (const tool of hidden) if (!runnable.has(tool.definition.name)) runnable.set(tool.definition.name, tool)
 
@@ -184,6 +190,14 @@ function registryOver(tools: readonly Tool[], byName: ReadonlyMap<string, Tool>,
         const names = [...byName.keys()]
         const known = suggestTools(name, names).tools.length > 0
         return toolError(`${unknownToolText(name, names)}${known ? '' : ` Available tools: ${names.join(', ')}.`}`)
+      }
+
+      // A nest: path is the server's file: the call goes there, through
+      // Nest's own tool and approval, and never touches the workspace.
+      const routed = routeNestCall(tool.definition.name, args, context, nest)
+      if (routed) {
+        const result = await routed
+        return parsed.repairs?.length ? { ...result, argumentsRepaired: parsed.repairs } : result
       }
 
       // The caller's context, roots and all: a local ys_* tool handed empty
@@ -233,49 +247,12 @@ export interface NestToolRef {
   meta?: Record<string, unknown>
   /** The host calls this to execute the tool on the Nest via McpHost.callTool. */
   execute: (args: unknown, context: ToolContext) => Promise<string>
+  /** The same call, with whether it failed: what a routed nest: path reads
+   *  (nest-routing.ts). Absent: execute's text, taken as a success. */
+  call?: (args: unknown, context: ToolContext) => Promise<NestCallOutcome>
   /** A tool Nest defines but this host answers itself (artifact_check):
    *  run here instead of on Nest, with a full result (images included). */
   executeLocal?: (args: unknown, context: ToolContext) => Promise<ToolResult>
-}
-
-/**
- * Nest's File System tools, and the ys_* tool that does each job in the
- * workspace. Nest's work on the Nest's own folders, so a model that reaches
- * for them reads, writes or searches the wrong place: in the Crestline run
- * (2026-11-24) `read_text_file` read the Nest's `.vscode/extensions.json`,
- * not the workspace's, and the model concluded it "needs forward slashes".
- * They are left out of the merged catalog, and a call_tool that names one is
- * answered with the local tool instead.
- */
-export const SHADOWED_NEST_TOOLS: Readonly<Record<string, string>> = {
-  read_file: 'ys_read_file',
-  read_text_file: 'ys_read_file',
-  read_media_file: 'ys_read_file',
-  read_multiple_files: 'ys_read_file',
-  write_file: 'ys_write_file',
-  edit_file: 'ys_replace',
-  create_directory: 'ys_write_file (it creates the folders a new file needs)',
-  list_directory: 'ys_list_directory',
-  list_directory_with_sizes: 'ys_list_directory',
-  directory_tree: 'ys_list_directory',
-  move_file: 'ys_move_file',
-  search_files: 'ys_glob (by name) or ys_grep (by content)',
-  get_file_info: 'ys_list_directory',
-  list_allowed_directories: 'ys_list_directory',
-}
-
-/** What the model reads when it reaches a shadowed Nest tool through call_tool. */
-export function shadowedToolText(name: string): string {
-  return (
-    `Not run: ${name} works on the Nest's own folders, not this workspace, so it would read or change the wrong files. ` +
-    `Use ${SHADOWED_NEST_TOOLS[name]} instead.`
-  )
-}
-
-/** The tool a call_tool call names, when it is a shadowed Nest file tool. */
-function shadowedTarget(args: unknown): string | null {
-  const target = args && typeof args === 'object' ? (args as { name?: unknown }).name : undefined
-  return typeof target === 'string' && Object.hasOwn(SHADOWED_NEST_TOOLS, target.trim()) ? target.trim() : null
 }
 
 /**
@@ -291,13 +268,27 @@ function shadowedTarget(args: unknown): string | null {
 export function mergeNestTools(
   local: ToolRegistry,
   nestTools: readonly NestToolRef[],
+  options: { fetchFile?: NestRoutes['fetchFile'] } = {},
 ): ToolRegistry {
   const merged: Tool[] = [...local.tools]
   const byName = new Map(local.tools.map((t) => [t.definition.name, t] as const))
+  // The jobs the workspace's tools do (client-tool placement plan, Phase 4).
+  // A Nest tool that declares one of them is not offered: Nest hides it from
+  // the completion too, and a nest: path reaches it through the local tool.
+  const localJobs = jobsOf([...local.names, ...local.hidden.map((t) => t.definition.name)])
+  const refs = new Map(nestTools.map((t) => [t.name, t] as const))
+  const nest: NestRoutes = {
+    call: (name, args, context) => {
+      const ref = refs.get(name)
+      if (!ref) return null
+      return ref.call ? ref.call(args, context) : ref.execute(args, context).then((text) => ({ text, isError: false }))
+    },
+    ...(options.fetchFile ? { fetchFile: options.fetchFile } : {}),
+  }
 
   for (const nest of nestTools) {
-    // The workspace's own tools do these jobs, in the right place.
-    if (Object.hasOwn(SHADOWED_NEST_TOOLS, nest.name)) continue
+    const job = nestToolJob(nest.meta)
+    if (job && localJobs.has(job)) continue
     // The ys_ namespace is the local tool contract (HANDOFF correction 1). A
     // Nest tool leaking in here is the silent, dangerous failure this prevents:
     // the model calls `write_file` intending a workspace write and hits Nest's
@@ -327,9 +318,9 @@ export function mergeNestTools(
     const ref = nest
     wrapped.execute = (args: unknown, context: ToolContext) => {
       if (ref.executeLocal) return ref.executeLocal(args, context)
-      // Nest's catalog dispatcher can still reach a shadowed tool by name.
-      const shadowed = ref.name === 'call_tool' ? shadowedTarget(args) : null
-      if (shadowed) return Promise.resolve(toolError(shadowedToolText(shadowed)))
+      // A tool hidden here, reached through call_tool or search_tools, is
+      // answered by Nest: the session declared this app (mcp-host), so
+      // Nest's placement names the workspace tool instead.
       return ref.execute(args, context).then((content) => ({
         content,
         isError: false,
@@ -342,7 +333,7 @@ export function mergeNestTools(
     byName.set(nest.name, wrapped)
   }
 
-  return registryOver(merged, byName, local.hidden)
+  return registryOver(merged, byName, local.hidden, nest)
 }
 
 export type ParsedArguments = { ok: true; value: unknown; repairs?: RepairKind[] } | { ok: false; reason: string }

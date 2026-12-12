@@ -43,6 +43,11 @@ describe('answer messages', () => {
 test('setServerUrl carries the typed address, empty included', () => {
   assert.deepEqual(parseWebviewMessage({ type: 'setServerUrl', url: 'nest.local:19080' }), { type: 'setServerUrl', url: 'nest.local:19080' })
   assert.deepEqual(parseWebviewMessage({ type: 'setServerUrl', url: '' }), { type: 'setServerUrl', url: '' })
+  // Alt+Enter queues; anything but true joins the running task.
+  assert.deepEqual(parseWebviewMessage({ type: 'send', text: 'hi', queue: true }), { type: 'send', text: 'hi', queue: true })
+  assert.deepEqual(parseWebviewMessage({ type: 'send', text: 'hi', queue: 'yes' }), { type: 'send', text: 'hi' })
+  assert.deepEqual(parseWebviewMessage({ type: 'steerQueued', id: 'q1' }), { type: 'steerQueued', id: 'q1' })
+  assert.equal(parseWebviewMessage({ type: 'steerQueued', id: 7 }), null)
   assert.equal(parseWebviewMessage({ type: 'setServerUrl', url: 42 }), null)
 })
 

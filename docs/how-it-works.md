@@ -52,8 +52,19 @@ and History lists it as running. Chats are saved per workspace.
 
 - **Streaming** has two channels: the answer, and the model's reasoning
   (collapsed).
-- **Prompt queuing:** while a turn runs, new prompts queue behind it. Stop
-  ends the queue too, and the queued text goes back into the composer.
+- **Adding to a running task:** while a task runs, Enter sends your message
+  into it. It shows in the turn ("You, while it worked"), and the model gets
+  it at its next step (after the tool it is running), as your own message,
+  and carries on with it in mind. A message sent while the model is already
+  writing its final answer has no next step to join, so it is sent right
+  after, as an ordinary message. A run without tools has no steps, so there
+  it queues.
+- **Prompt queuing:** Alt+Enter queues a message for after the task instead
+  (so does a workflow, or a message with attachments). A queued message has
+  **Send now**, which adds it to the running task. Stop ends the queue too,
+  and the queued and not-yet-delivered text goes back into the composer.
+  Stop ends only the chat it is pressed in; it says when another chat is
+  still running, and **Stop All Chats** stops every one.
 - **Drafts** are kept per chat, across tab switches and reloads.
 - **Tool cards** show each call on its turn: status, arguments, the one-line
   result, a **Nest** tag for tools that ran on the server, and **recovered**
@@ -167,9 +178,16 @@ local model's window. Once a run passes 85% of the usable window, the oldest
 tool results become one-line stubs (the model can call the tool again) and
 old write calls lose their big arguments, down to 50%. Your messages and the
 newest results are never touched. What the run found (files changed, open
-errors, what reads and searches showed, notes, the open plan) then rides at
-the end of each request. The window size comes from llama-server's `/props`;
-a request refused as too large anyway is trimmed harder and sent once more.
+errors, what reads and searches showed, notes, the open plan) is then sent
+again whenever it changes. The window size comes from llama-server's
+`/props`; a request refused as too large anyway is trimmed harder and sent
+once more.
+
+Every note the loop adds to a request (the plan, that summary, a recovery
+note) stays where it was first sent, so each request is the last one plus
+what is new. On a hybrid model (Qwen 3.5 and later) llama-server can only
+rewind to a saved checkpoint, and a note that moved each request made it
+re-read most of the prompt every step (`src/agent/note-ledger.ts`).
 
 ## Workspace tools (`ys_*`)
 
@@ -183,6 +201,7 @@ act on).
 | Tool | What it does |
 |---|---|
 | `ys_read_file` | A file's content, truncated at 20k characters. Over 400 lines without `offset`: its outline and first 80 lines. |
+| `ys_view_image` | A PNG, JPEG, GIF or WebP image (up to 4 MB), shown to the model when it reads images. |
 | `ys_outline` | A file's functions, classes and methods with line ranges. |
 | `ys_find_symbol` | Where a name is defined (up to 20). |
 | `ys_references` | Every use of a symbol (up to 40). |
@@ -193,12 +212,34 @@ act on).
 | `ys_editor_context` | The open file, cursor, selection, and open files. |
 | `ys_check_page` | Loads a `localhost` URL or workspace HTML file in headless Edge/Chrome/Chromium: exceptions, console errors, failed requests, canvases and visible text, and a screenshot (to the model only if it reads images). Up to 20 `steps` act on the page (`key`, `click`, `type`, `wait_for`, `inspect`…); `eval` reads a value afterwards. `YELLOWSCRIPT_BROWSER` picks the browser. |
 
+### Files on the Nest (`nest:` paths)
+
+A project's shared files and your own files on the Nest are not in the
+workspace. A path that starts with `nest:` reaches them through the same
+tools: `ys_read_file nest:project/billing/notes.md` runs the Nest's
+`read_file` on `project/billing/notes.md`. Any other path is the
+workspace's.
+
+| Tool | With a `nest:` path |
+|---|---|
+| `ys_read_file`, `ys_list_directory`, `ys_view_image` | The Nest's `read_file`, `list_files`, `view_image` (the picture is fetched and shown). |
+| `ys_glob` | The Nest's `search_files`, by name. |
+| `ys_write_file`, `ys_replace` | The Nest's `write_file`, `edit_file`, with the Nest's approval card, not the diff review. `replace_all` is refused. |
+| `ys_delete_file` | The Nest's `delete_file`, asked about every time. |
+| `ys_grep`, `ys_move_file` | Refused, with what to do instead: the Nest searches by name only, and a file is not moved between machines. |
+
+Paths in the results come back with the prefix. The Nest leaves its own
+file tools out of this window's requests, `search_tools` and `call_tool`,
+because each declares its job and Yellowscript declares that its tools do
+those jobs (the Nest's client-tool placement plan). The merge here leaves
+them out by the same job, not by a list of names.
+
 ### Writes (reviewed, checkpointed)
 
 | Tool | What it does |
 |---|---|
 | `ys_replace` | Replace exact text (`old_string` → `new_string`): the edit local models get right. |
-| `ys_write_file` | Write a whole file. |
+| `ys_write_file` | Write a whole file. An overwrite is checked against the file it replaces (below). |
 | `ys_edit_file` | Edit by unified diff. Only with `tools.unifiedDiff`: small models get diffs wrong. |
 | `ys_delete_file` | Delete a file. Always asks. |
 | `ys_move_file` | Move or rename a file. |
@@ -207,11 +248,28 @@ act on).
 An applied write's result ends with the errors and warnings the language
 server now reports in the files it wrote.
 
+`ys_write_file` over an existing file (`src/tools/overwrite-check.ts`):
+
+- **Refused when the new content ends with something still open:** a
+  `<script>` or `<style>` block, a Svelte `{#if}`/`{#each}`, a tag, or a
+  bracket in JS, TS, JSON or CSS (strings, comments and regex literals are
+  skipped). This covers a model that sends only the start of a file. The check
+  runs only when the old file passed the same check, so a file that was
+  already unbalanced never blocks.
+- **Refused when a file of 40 or more lines would drop below half its
+  lines,** unless the call sends `"shrink": true`. The refusal says so.
+- An overwrite that loses half its lines or more says so on the approval
+  card. One that kept most of the old lines tells the model `ys_replace`
+  would have been cheaper.
+
+These checks are in the tool, so they apply under **Always allow edits** too.
+
 ### Commands
 
 | Tool | What it does |
 |---|---|
 | `ys_run_command` | A shell command (cmd.exe on Windows, `/bin/sh` elsewhere). The result starts with its exit code. `timeout_s` up to 900. One-shot commands run with `CI=1` (`commands.nonInteractive`). |
+| `ys_run_script` | A short Python or Node script (`language`, `code`), fed on stdin to `python -` (`python3 -` off Windows) or `node -`, so there is no shell quoting and imports resolve from `cwd`. It asks every time and shows its code on the card; **Always allow** is never offered. Up to 20,000 characters. |
 | `ys_process` | Background commands (a dev server, a watcher): `start` waits up to 5s for the address it prints; `output` reads what it printed since; `stop` ends it and its process tree. All stop when the window closes. |
 
 Output streams into the **Yellowscript Commands** output channel. A command
@@ -226,23 +284,40 @@ projects to pass as `cwd`.
   workspace files (`dir`, `type`, `findstr`, `ls`, `cat`, `grep`, `rg`,
   `find` without `-exec` or `-delete`), versions, package facts (`npm ls`,
   `npm view`), read-only git (`status`, `diff`, `log`, `show`, `blame`), and
-  `node --check`. Git runs with hooks, fsmonitor, external diffs and the
-  pager turned off.
+  `node --check`, and `echo`. Git runs with hooks, fsmonitor, external diffs
+  and the pager turned off.
 - **The project's own checks** (`commands.autoRunProjectChecks`): its `test`,
   `build`, `lint`, `typecheck`, `check` and `format:check` scripts (unless
   this run changed them), a `dev`, `start`, `serve` or `preview` script in
   the background, locally installed `vitest run`, `jest`, `eslint`,
   `prettier --check` and `playwright test`, and `pytest`, `ruff check`,
   `mypy`, `cargo` and `go` checks.
-- **A prefix you allowed** (`allowedCommands`), added by **Always allow**.
-- **An `&&` chain** whose every part would run on its own; a leading `cd`
-  into a workspace folder moves where the rest is judged from. When exactly
-  one part asks, **Always allow** is offered for that part. `2>&1` and
-  `2>nul` are ignored when a line is judged.
+- **A rule you allowed** (`allowedCommands`), added by **Always allow**:
+  either a command prefix, or a curl rule. `curl @local` lets curl read from
+  `localhost`, `127.0.0.1` or `[::1]` on any port; `curl @host:<name>` lets
+  it GET or HEAD from exactly that host. A curl rule covers only flags it
+  knows: `-o` and a trailing `> file` must land in a writable workspace file
+  (or `NUL`, `/dev/null`), `-b`/`-c` cookie files likewise, and a body
+  (`-d`, `-F`, `--data*`, `--json`) or a method other than GET/HEAD is
+  allowed against this machine only. A body read from a file (`@file`,
+  `=<file`), `-T`, `-K` and any flag the rule doesn't know always ask.
+  Always allow on a curl line offers the curl rule rather than the exact
+  line.
+- **A compound line** whose every part would run on its own. Parts are split
+  on `&&`, `||`, `|`, and `&` (Windows) or `;` (elsewhere); a leading `cd`
+  into a workspace folder moves where the rest is judged from (across `&&`,
+  `&` and `;`, not `||` or a pipe). When parts ask, **Always allow** offers a
+  rule for each one, and the card names them all. `2>&1`, `1>&2` and
+  redirects to `NUL`, `/dev/null` or `$null` are ignored when a line is
+  judged.
 
-Everything else asks: a pipe, `;`, `||`, a redirect, a variable
+Everything else asks: a subshell, a second line, a POSIX background `&`, a
+redirect into a file, `<`, an operator inside quotes, a variable
 (`$HOME`, `%USERPROFILE%`, `~`), a path outside the workspace, inside
-`.git`, or a secrets file, or a search of a folder that holds one. **Always
+`.git`, or a secrets file, or a search of a folder that holds one. Paths are
+judged where they really lead: a symlink or junction in the workspace that
+points out of it counts as outside, for a path, a `cd`, and a recursive
+search with such a link anywhere below it. **Always
 allow** is never offered for `git push`, `git reset --hard`, `git clean`,
 `git restore`, a recursive delete, or ending a process. A command's card and
 output-channel line name the rule that let it run. Credentials in URLs are
@@ -266,7 +341,9 @@ The choices are **Apply**, **Apply all in this task**, **Always allow edits**
 (per workspace; never offered for a deletion), and **Reject**. Stopping the
 run denies anything still waiting. The checkpoint is taken even when a write
 needs no prompt. Deleting `.yellowscript/shadow` only loses the ability to
-revert earlier writes; a new one is made on the next write.
+revert earlier writes; a new one is made on the next write. The shadow keeps
+each file's exact bytes, line endings included, whatever `core.autocrlf` or
+`.gitattributes` say.
 
 **Revert Last Write** restores the most recent checkpoint. **Revert Last
 Task** undoes every write of the last task, newest first, and removes the
@@ -291,15 +368,47 @@ are merged with the `ys_*` set and tagged **Nest**. Server-banned tools are
 greyed out and stripped server-side; Yellowscript never re-enables them.
 Nest's File System tools are left out, because they work on Nest's own
 folders, not the workspace: a call to one is answered with the `ys_` tool that
-does the job. An unknown tool name gets "did you mean …?".
+does the job. So is `run_python`: its sandbox is on the Nest and cannot see
+the workspace or a dev server on this machine, and `ys_run_script` does its
+job here. Both are matched by the job Nest declares (`_meta['redstart/job']`,
+`code.run` for scripts), not by name. An unknown tool name gets "did you mean …?".
 
 Each Nest tool carries an approval rule in its `_meta`: reads run, writes ask
 unless you chose **Always allow**, destructive tools ask every time. Nest
 itself refuses an unapproved destructive call from any client; when it does,
 Yellowscript posts the decision you just made to `/approvals/:id` and repeats
 the call, never for a call you did not approve. **Always allow** is kept on
-Nest for your account, so it applies in the chat app and Twig too. The logic
-is in `src/nest/approval.ts`.
+Nest for your account, so it applies in the chat app and Twig too. One
+exception: `generate_image` asks every time here, past an Always allow, since
+it pauses the chat model for everyone while it draws. The logic is in
+`src/nest/approval.ts`.
+
+## Known gaps
+
+- **The cache fix is not measured on the real model yet.** The tests check
+  that every request extends the last; whether llama-server's `cache_n` now
+  holds across a trimmed run on Qwen4 needs a long live run.
+- **A message sent mid-run waits for the next step.** One long reply (a big
+  file write) delays it; it does not interrupt the model.
+- **Alt+Enter, Send now and the mid-run bubble have not been clicked in a
+  real VS Code window yet**, only rendered through the view-model tests.
+- **The overwrite check reads brackets and component blocks, not the
+  language.** A file that ends open in a way the scanners don't know (Python,
+  Markdown, an HTML element left unclosed) still goes to the card. A misread
+  usually means a missed cut, but a regex literal right after a `}` (taken
+  for a division) or a template string nested inside another could refuse a
+  whole file; `ys_replace` still edits it. On 2,450 files from Yellowscript
+  and Nest it flagged none.
+- **Commands run with your rights, not in a sandbox.** The rules decide what
+  asks; nothing stops a command once it runs. A redirect into a file asks
+  unless it is a curl rule's own trailing `> file`.
+- **Piping into another program asks.** `| more`, `| findstr`, `| python -c`
+  are judged part by part, and `python -c`, `npx --yes` and `timeout` are on
+  no list, so a line with one asks; in the Jetlag transcripts that was 5 of 46
+  curl lines.
+- **The claimed-change check is wording.** It catches "that's fixed now",
+  "I've updated …" and "**The fix** (`file`)" when nothing was written; other
+  phrasings get through.
 
 ## Development
 

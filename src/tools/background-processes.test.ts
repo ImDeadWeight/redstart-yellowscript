@@ -24,7 +24,16 @@ import { allowPrefixFor, isCommandAllowed } from './approval.ts'
 
 
 const cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-proc-')))
-after(() => fs.rmSync(cwd, { recursive: true, force: true }))
+// On Windows a stopped process tree can hold its working directory for a
+// moment after the kill (CI, 2026-12-11: EPERM here with every test passed).
+// Retry, and never fail the run over a leftover temp folder.
+after(() => {
+  try {
+    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch {
+    // The OS clears its temp folder.
+  }
+})
 
 /** A shell line that runs `code` in node (quoted for the platform's shell). */
 const nodeLine = (code: string) => `node -e "${code.replace(/"/g, '\\"')}"`

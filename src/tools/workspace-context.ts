@@ -209,7 +209,8 @@ export function shellNote(platform: NodeJS.Platform = process.platform, env: Nod
     return (
       `Commands (ys_run_command, ys_process) run in Windows ${shell}, not bash: use dir, type, ` +
       'findstr, cd (no ls, cat, rm, pwd, grep, true), and backslashes in paths (cmd reads dir a/b as dir a /b). ' +
-      'Node, npm and npx work as usual. ' +
+      'Node, npm and npx work as usual. For a script (parse JSON, call a local server), use ys_run_script, ' +
+      'not python -c or node -e: cmd mangles their quotes. ' +
       FILES_NOTE
     )
   }

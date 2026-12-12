@@ -16,7 +16,8 @@ import { DEFAULT_MAX_ITERATIONS } from '../agent/loop.ts'
 import type { ConnectionManager } from '../connection.ts'
 import { nodeCommandContext } from '../tools/command-context.ts'
 import { usableReadRoots } from '../tools/read-scope.ts'
-import { classifyCommand, type CommandContext } from '../tools/safe-commands.ts'
+import { type CommandContext } from '../tools/safe-commands.ts'
+import { decideCommand } from '../tools/command-rules.ts'
 import type { PendingCommand } from '../tools/types.ts'
 import { makeCommandGate } from '../ui/run-command.ts'
 import { approvalStore, diagnosticsAfterWrite, workspaceRoots } from '../ui/tool-providers.ts'
@@ -94,7 +95,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
           channel: tooling.commandChannel,
           processes: tooling.processes,
           ask,
-          classify: (command) => classifyCommand(command.command, commandContextFor(conversationId, command)),
+          decide: (command, allowed) => decideCommand(command.command, commandContextFor(conversationId, command), allowed),
           conversationId,
           nonInteractive: () => config().get<boolean>('commands.nonInteractive') !== false,
         }),

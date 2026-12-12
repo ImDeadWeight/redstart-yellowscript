@@ -28,10 +28,28 @@
 import { NOTHING_RAN, RUN_LOG_HEADER } from '../chat/run-log.ts'
 
 /** Why a reply looks like a narrated call, or null. */
-export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 'claimed'
+export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 'claimed-change' | 'claimed-done'
 
-// "Claimed": the reply says the work is DONE, or checked, and the run made no
-// call. Seen in the phoenix-jetlag-webapp chats (Qwen 4 on Nest, 2026-12-08 to
+/**
+ * A reply that says a change is DONE: "That's fixed now", "I've updated
+ * app.css", "**The fix** (`src/app.css`):". Seen in the Jetlag chats
+ * (Qwen4-35B-A3B, 2026-12-09): asked about a layout bug, the model answered
+ * "That's fixed now … The fix (`src/app.css`): 1. … 2. …" with no tool call
+ * at all, and the person found the bug still there. Only checked when
+ * nothing in the run wrote anything; worded for the present ("now",
+ * "I've"), so "I fixed it in the last message" is not caught.
+ */
+const CLAIMS = [
+  /\b(?:that|this|it)(?:'s| is| has been)\s+(?:now\s+)?(?:fixed|updated|changed|resolved|patched)\b/i,
+  /\bi(?:'ve| have)\s+(?:now\s+|just\s+|also\s+)*(?:fixed|updated|changed|edited|applied|added|removed|replaced|rewritten|rewrote|moved|renamed|deleted|created|patched)\b/i,
+  /\*\*the fix\*\*\s*\(`[^`]+`\)/i,
+]
+
+// "Claimed-done": the reply says the work is DONE, or CHECKED, and the run
+// made no call at all. Wider wording than CLAIMS above (it takes in claims of
+// checks: "verified on disk", "`npm run check` passes", "the grep shows"), so
+// it is held to the stricter condition: nothing ran, not only nothing
+// written. Seen in the phoenix-jetlag-webapp chats (Qwen 4 on Nest, 2026-12-08 to
 // 12-12): 13 of the 17 replies that ran nothing said work was done — "Fixed
 // and verified on disk", "`npm run check` passes", "The grep shows the fix is
 // on disk" (quoting a grep that never ran), "is written to docs/data-model.md"
@@ -42,7 +60,7 @@ export type PhantomReason = 'run-log' | 'think-tag' | 'dangling' | 'narrated' | 
 // Each pattern is a claim about the state of the work, not advice, so "set
 // the env var and start the dev server" or "Want me to apply the fix?" stay
 // clear. Checked against every final reply in those chats (phantom-call.test.ts).
-const CLAIMS: readonly RegExp[] = [
+const DONE_CLAIMS: readonly RegExp[] = [
   // "Fixed in `src/…`", "Done — schema and rules are updated", "Fix applied:".
   /(?:^|[.!:]\s+)(?:done|fixed|fix applied|now applied|applied)\b(?![?])/im,
   // "It's fixed on disk now", "That's fixed now", "is written to", "are updated".
@@ -59,10 +77,11 @@ const CLAIMS: readonly RegExp[] = [
   /\brecorded\s+(?:on|in)\s+the\b/i,
 ]
 
-/** A reply that says work is done or checked. Only meaningful when nothing ran. */
+/** A reply that says work is done or checked, in either set's words. Only
+ *  meaningful for a reply that ran nothing (session.ts marks its replay). */
 export function claimsDone(content: string): boolean {
   const own = withoutCopiedTail(content)
-  return CLAIMS.some((pattern) => pattern.test(own))
+  return DONE_CLAIMS.some((pattern) => pattern.test(own)) || paragraphs(own).some((p) => CLAIMS.some((claim) => claim.test(p)))
 }
 
 /** Verbs that announce a tool call ("Let me check …"), not a thought. */
@@ -99,9 +118,10 @@ function announces(paragraph: string): boolean {
  * Why a reply with NO tool calls looks like it narrated one, or null.
  * `ranTools`: this run has made real calls already. Then a copied run log
  * alone is only a bad habit (the work happened; the session cuts it off), not
- * a reason to ask again.
+ * a reason to ask again. `wroteFiles`: a write was applied in this run; a
+ * reply that says a change is done is then most likely telling the truth.
  */
-export function phantomCall(content: string, ranTools: boolean): PhantomReason | null {
+export function phantomCall(content: string, ranTools: boolean, wroteFiles = ranTools): PhantomReason | null {
   if (THINK_TAG.test(content)) return 'think-tag'
   const copied = COPIED_MARKS.some((mark) => content.includes(mark))
   // Look at the reply as it would be without the copied log.
@@ -114,8 +134,9 @@ export function phantomCall(content: string, ranTools: boolean): PhantomReason |
   const announced = own.slice(0, -1).filter(announces).length
   if (announced >= 2) return 'narrated'
   if (copied && !ranTools) return 'run-log'
-  // After real calls a claim may well be true; with none it cannot be.
-  if (!ranTools && claimsDone(content)) return 'claimed'
+  if (!wroteFiles && own.some((p) => CLAIMS.some((claim) => claim.test(p)))) return 'claimed-change'
+  // After real calls a check may well have happened; with none it cannot have.
+  if (!ranTools && claimsDone(content)) return 'claimed-done'
   return null
 }
 
@@ -137,12 +158,18 @@ export function withoutCopiedTail(content: string): string {
 
 /** The note the re-asked request carries. */
 export function phantomNote(reason: PhantomReason): string {
+  if (reason === 'claimed-change') {
+    return (
+      '[Your last reply was dropped: it said a change was made, but nothing was written in this reply, so the files are as they were. ' +
+      'To change a file, make the tool call. If the change was made in an earlier message, say so and say which one; if it was not made, say that.]'
+    )
+  }
   const what =
     reason === 'run-log'
       ? 'it wrote a "[What this run did]" log, but no tool ran: Yellowscript writes that log, from real calls'
       : reason === 'think-tag'
         ? 'it went on past the end of your turn'
-        : reason === 'claimed'
+        : reason === 'claimed-done'
           ? 'it said work was done or verified, but this reply made no tool call. A change described in an ' +
             'earlier reply may not be on disk either: read the file to check before saying it is'
           : 'it said it would use a tool, made no tool call, and went on as if it had'

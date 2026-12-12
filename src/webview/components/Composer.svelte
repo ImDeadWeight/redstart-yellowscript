@@ -157,10 +157,16 @@
     view.openPage('workflows')
   }
 
-  function submit() {
+  /** `queue`: wait for the running task to end (Alt+Enter) rather than join it. */
+  function submit(queue = false) {
     const value = text.trim()
     if ((!value && attachments.length === 0) || !session.canSend || imagesBlocked) return
-    post(attachments.length ? { type: 'send', text: value, attachments: $state.snapshot(attachments) } : { type: 'send', text: value })
+    post({
+      type: 'send',
+      text: value,
+      ...(attachments.length ? { attachments: $state.snapshot(attachments) } : {}),
+      ...(queue ? { queue: true } : {}),
+    })
     text = ''
     attachments = []
     void Promise.resolve().then(resize)
@@ -170,9 +176,10 @@
     // An open menu takes the arrows, Enter, Tab and Escape.
     if (fileMenu?.keydown(event) || workflowMenu?.keydown(event)) return
     // Enter sends; Shift+Enter is a newline, like every chat the person knows.
+    // While a task runs, Enter adds to it and Alt+Enter queues for after it.
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
-      submit()
+      submit(event.altKey)
     }
   }
 
@@ -257,7 +264,7 @@
         <Icon name="stop" size={12} />Stop
       </button>
     {/if}
-    <button type="button" class="primary" disabled={!session.canSend || (!text.trim() && attachments.length === 0) || query !== null || imagesBlocked} onclick={submit}>
+    <button type="button" class="primary" disabled={!session.canSend || (!text.trim() && attachments.length === 0) || query !== null || imagesBlocked} onclick={() => submit()}>
       <Icon name="send" size={12} />Send
     </button>
   </div>

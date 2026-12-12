@@ -1,0 +1,43 @@
+# CI: the checks on every pull request and every push to main.
+#
+# `npm run check` is the release's gate without the build and the .vsix:
+# the agent-core hash check, tsc, svelte-check and the tests. Windows and
+# Node 24 for the same reasons as release.yml: Windows is where Yellowscript
+# runs, and the .ts tests need Node's type stripping.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR replaces a run still going.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Hash check, typecheck and tests
+        run: npm run check

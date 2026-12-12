@@ -42,6 +42,8 @@ describe('createToolRegistry', () => {
       'ys_read_file',
       'ys_replace',
       'ys_run_command',
+      'ys_run_script',
+      'ys_view_image',
       'ys_write_file',
     ])
   })
@@ -75,7 +77,13 @@ describe('createToolRegistry', () => {
  * character of it is context the task cannot use (PLAN-long-tasks.md item 0).
  * Raise this only by deciding a new tool is worth what it costs.
  */
-const TOOL_PAYLOAD_BUDGET = 9_000
+// 9,300 since ys_view_image (client-tool placement Phase 4, 2026-12-07): it
+// takes the place of Nest's view_image (~600 characters) in the merged list,
+// so what a request carries went down, though the local set went up.
+// 9,900 since ys_run_script (yellowscript-tools plan Phase 2, 2026-12-11): it
+// costs ~550 and takes the place of Nest's run_python (1,651) in the merged
+// list, so a request carries ~1,100 fewer, though the local set went up.
+const TOOL_PAYLOAD_BUDGET = 9_900
 
 describe('the tool list fits its budget', () => {
   test(`the full local set is at most ${TOOL_PAYLOAD_BUDGET} characters`, () => {

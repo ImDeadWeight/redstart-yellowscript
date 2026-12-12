@@ -1,11 +1,20 @@
-# Release: build the .vsix and publish it as a GitHub release.
+# Release: cut the next -alpha.N and publish it as a GitHub release.
 #
-#   Push a tag that matches package.json's version:
-#     npm version patch        # bumps package.json, commits, tags v0.0.2
-#     git push --follow-tags
+#   Actions → Release → Run workflow (on main). One run:
+#     1. bumps package.json from X.Y.Z-alpha.N to X.Y.Z-alpha.N+1,
+#     2. runs the whole gate and packages the .vsix with that version,
+#     3. commits the bump to main and tags it vX.Y.Z-alpha.N+1 (together),
+#     4. publishes a GitHub pre-release on that tag with the .vsix attached.
 #
-#   Or run it by hand (Actions → Release → Run workflow) to build the .vsix
-#   as a downloadable artifact without making a release.
+#   The bump is pushed only after the package is built, so a failing test
+#   costs nothing: no commit, no tag, no version number used up. To leave
+#   alpha (0.1.0-alpha.7 → 0.1.0, or to 0.2.0-alpha.0), set package.json's
+#   version by hand in a PR; this workflow refuses anything that is not
+#   X.Y.Z-alpha.N rather than guess.
+#
+#   Until 2026-12-11 a manual run only built the .vsix as an artifact: the
+#   release step needed a pushed tag, and nobody pushed one, so no release
+#   ever showed on the repo's Releases page.
 #
 # Windows, because that is where Yellowscript is developed and used: the
 # command classification, the cmd.exe shell note and the path handling are
@@ -15,15 +24,15 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*.*.*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release at a time: two runs started back to back produce alpha.N and
+# alpha.N+1 rather than racing for alpha.N.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -33,7 +42,16 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run Release on main (it was started on ${GITHUB_REF_NAME})."
+          exit 1
+
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -45,18 +63,30 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: The tag matches package.json
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Compute and apply the next -alpha.N
+        id: bump
         run: |
-          version=$(node -p "require('./package.json').version")
-          tag="${GITHUB_REF_NAME}"
-          if [ "v${version}" != "${tag}" ]; then
-            echo "::error::Tag ${tag} does not match package.json version ${version}. Run npm version, or tag v${version}."
+          set -euo pipefail
+          current=$(node -p "require('./package.json').version")
+          next=$(node -e '
+            const m = /^(\d+\.\d+\.\d+)-alpha\.(\d+)$/.exec(process.argv[1])
+            if (!m) { console.error(`::error::${process.argv[1]} is not X.Y.Z-alpha.N; set the version by hand to start or leave alpha`); process.exit(1) }
+            console.log(`${m[1]}-alpha.${Number(m[2]) + 1}`)
+          ' "$current")
+          tag="v${next}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+            echo "::error::tag ${tag} already exists on origin"
             exit 1
           fi
+          # npm version also rewrites package-lock.json's own version field.
+          npm version "$next" --no-git-tag-version
+          echo "version=${next}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${current} -> ${next}"
 
       # npm run package is the whole gate: the agent-core hash check, tsc,
-      # svelte-check, the tests, the production build, then vsce.
+      # svelte-check, the tests, the production build, then vsce. It runs
+      # before anything is pushed.
       - name: Check, build and package
         run: npm run package
 
@@ -74,16 +104,36 @@ jobs:
           path: ${{ steps.vsix.outputs.file }}
           if-no-files-found: error
 
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(release): ${VERSION}" -- package.json package-lock.json
+          git tag -a "${TAG}" -m "Yellowscript ${VERSION}"
+          # --atomic: main and the tag land together or not at all. A
+          # rejection means main moved while this ran (a merge). Not rebased
+          # and retried, as Nest's release does: the .vsix was built from the
+          # main this run checked out, and a tag on a newer main would name
+          # code the package does not contain. Nothing has been pushed, so
+          # running the workflow again is the whole fix.
+          if ! git push --atomic origin HEAD:main "refs/tags/${TAG}"; then
+            echo "::error::main moved while the release was building; nothing was pushed. Run Release again."
+            exit 1
+          fi
+
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          # A version with a pre-release part (0.1.0-beta.1) is a pre-release.
-          prerelease=""
-          case "${version}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" "${{ steps.vsix.outputs.file }}" \
-            --title "Yellowscript ${GITHUB_REF_NAME}" \
+          set -euo pipefail
+          # Every alpha is a pre-release: it shows on the Releases page,
+          # marked as such, and the newest is the one at the top.
+          gh release create "${TAG}" "${{ steps.vsix.outputs.file }}" \
+            --title "Yellowscript ${TAG}" \
             --generate-notes \
-            ${prerelease}
+            --prerelease

@@ -62,6 +62,27 @@ describe('applyHostMessage', () => {
     assert.equal(s.messages[0]?.stats?.tokensPerSecond, 12)
   })
 
+  test('a message sent mid-run shows in the turn, then is marked delivered or taken out', () => {
+    const turn = { type: 'message', conversationId: 'c1', message: { id: 't1', role: 'assistant', content: '', streaming: true } } as const
+    const waiting = { type: 'turn/said', conversationId: 'c1', id: 't1', saidId: 's1', text: 'also y', state: 'waiting' } as const
+    const shown = run(init(), turn, waiting)
+    assert.deepEqual(shown.messages[0]?.parts, [{ kind: 'said', id: 's1', text: 'also y', delivered: false }])
+    const delivered = run(init(), turn, waiting, { ...waiting, state: 'delivered' })
+    assert.deepEqual(delivered.messages[0]?.parts, [{ kind: 'said', id: 's1', text: 'also y', delivered: true }])
+    const gone = run(init(), turn, waiting, { ...waiting, state: 'withdrawn' })
+    assert.deepEqual(gone.messages[0]?.parts, [])
+  })
+
+  test('a queued prompt that Send now took leaves the transcript', () => {
+    const s = run(
+      init(),
+      { type: 'message', conversationId: 'c1', message: { id: 'q1', role: 'user', content: 'also y', pending: true } },
+      { type: 'message/removed', conversationId: 'other', id: 'q1' },
+    )
+    assert.equal(s.messages.length, 1, 'only for its own tab')
+    assert.equal(run(init(), { type: 'message', conversationId: 'c1', message: { id: 'q1', role: 'user', content: 'also y', pending: true } }, { type: 'message/removed', conversationId: 'c1', id: 'q1' }).messages.length, 0)
+  })
+
   test("a notice goes into the turn's timeline, between what came before and after", () => {
     const s = run(
       init(),
@@ -299,6 +320,17 @@ describe('commandView', () => {
     const v = commandView({ name: 'ys_run_command', arguments: '{"command":"npm test"}' })!
     assert.equal(v.status, undefined)
     assert.equal(v.output, '')
+  })
+
+  test('a script shows its language and first non-blank line', () => {
+    const v = commandView({
+      name: 'ys_run_script',
+      arguments: JSON.stringify({ language: 'python', code: '\nimport json\nprint(1)' }),
+      output: 'Exit code 0 · 0.1s\n--- stdout ---\n1',
+    })!
+    assert.equal(v.command, 'python script: import json')
+    assert.equal(v.status, 'Exit code 0 · 0.1s')
+    assert.equal(v.output, '1')
   })
 
   test('process start and output reads are commands; list and stop are not', () => {

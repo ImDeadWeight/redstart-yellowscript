@@ -25,7 +25,7 @@ import {
   type WorkflowView,
 } from '../chat/protocol.ts'
 import type { SettingView } from '../chat/settings.ts'
-import { appendPart } from '../chat/turn-parts.ts'
+import { appendPart, setSaid } from '../chat/turn-parts.ts'
 
 export interface HistoryItem {
   id: string
@@ -195,6 +195,14 @@ export function applyHostMessage(state: ViewState, message: HostMessage): ViewSt
       // A notice mid-stream is a dropped reply: the call it was writing is gone.
       return patch(state, message.id, (m) => ({ ...undrafted(m), parts: appendPart(m.parts, { kind: 'notice', text: message.text }) }))
 
+    case 'turn/said':
+      if (elsewhere(state, message.conversationId)) return state
+      return patch(state, message.id, (m) => ({ ...m, parts: setSaid(m.parts, message.saidId, message.text, message.state) }))
+
+    case 'message/removed':
+      if (elsewhere(state, message.conversationId)) return state
+      return { ...state, messages: state.messages.filter((m) => m.id !== message.id) }
+
     case 'turn/drafting':
       if (elsewhere(state, message.conversationId)) return state
       return patch(state, message.id, (m) => ({ ...m, drafting: { tool: message.tool, chars: message.chars } }))
@@ -300,7 +308,7 @@ export function composerPlaceholder(state: ViewState): string {
   if (!session.canSend) return 'Connect to a Redstart Nest to start.'
   if (conversation.question) return 'Type your answer, or pick one above…'
   if (session.queued > 0) return `Queued: ${session.queued} prompt${session.queued === 1 ? '' : 's'} waiting…`
-  if (session.busy) return 'Working. Type to queue another prompt…'
+  if (session.busy) return 'Working. Enter adds to the task, Alt+Enter queues…'
   return 'Ask Yellowscript…'
 }
 
@@ -463,7 +471,7 @@ export interface CommandCardView {
 
 /** The terminal view of a command card, or null for any other tool. */
 export function commandView(card: { name: string; arguments: string; output?: string }): CommandCardView | null {
-  if (card.name !== 'ys_run_command' && card.name !== 'ys_process') return null
+  if (card.name !== 'ys_run_command' && card.name !== 'ys_process' && card.name !== 'ys_run_script') return null
   let args: Record<string, unknown> = {}
   try {
     const parsed: unknown = JSON.parse(card.arguments || '{}')
@@ -475,7 +483,11 @@ export function commandView(card: { name: string; arguments: string; output?: st
   const action = card.name === 'ys_process' ? str('action') : undefined
   if (card.name === 'ys_process' && action !== 'start' && action !== 'output') return null
   const read = action === 'output'
-  const command = read ? `output of ${str('id') ?? 'a process'}` : (str('command') ?? '')
+  // A script shows its first line; the card's arguments hold the rest.
+  const script = card.name === 'ys_run_script'
+    ? `${str('language') === 'node' ? 'node' : 'python'} script: ${(str('code') ?? '').split('\n').find((l) => l.trim() !== '')?.trim() ?? ''}`
+    : null
+  const command = script ?? (read ? `output of ${str('id') ?? 'a process'}` : (str('command') ?? ''))
   const cwd = str('cwd')
   const lines = (card.output ?? '').split('\n')
   const status = card.output ? lines.shift()?.trim() : undefined

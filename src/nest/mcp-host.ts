@@ -40,6 +40,14 @@ export const HOST_TOOLS_CAPABILITY = 'redstart/hostTools'
 /** The host-resolved tools Yellowscript answers. artifact_check: the CDP page
  *  check on the view URL Nest issues (tools/artifact-check.ts). */
 export const HOST_RESOLVED_TOOLS = ['ask_user', 'update_plan', 'artifact_check'] as const
+/** The MCP experimental capability a Redstart app declares itself with (Nest
+ *  tool-placement.mjs CLIENT_CAPABILITY). Nest then hides from search_tools
+ *  and call_tool the tools this app's own do (client-tool placement plan §3):
+ *  the same decision it makes for a completion. Identity only narrows: it
+ *  can hide tools from this session, never grant one. */
+export const CLIENT_CAPABILITY = 'redstart/client'
+/** This app's id in Nest's registry (tools-definitions.mjs CLIENT_APPS). */
+export const CLIENT_APP_ID = 'yellowscript'
 
 /** A single JSON-RPC 2.0 request or response on the MCP wire. */
 export interface McpMessage {
@@ -257,7 +265,10 @@ export class McpHost {
         // (Nest daemon/interaction-tools.mjs). Nest offers them only to a
         // client that declares them here, and Yellowscript's loop (agent-core,
         // with ChatSession's ask and plan ports) answers both.
-        experimental: { [HOST_TOOLS_CAPABILITY]: { names: [...HOST_RESOLVED_TOOLS] } },
+        experimental: {
+          [HOST_TOOLS_CAPABILITY]: { names: [...HOST_RESOLVED_TOOLS] },
+          [CLIENT_CAPABILITY]: { id: CLIENT_APP_ID },
+        },
       },
       clientInfo: { name: 'yellowscript', version: '0.0.1' },
     }, RPC_TIMEOUT_MS, true)

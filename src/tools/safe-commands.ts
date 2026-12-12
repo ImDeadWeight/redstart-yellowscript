@@ -39,7 +39,7 @@
 import * as path from 'node:path'
 
 import { SHELL_COMPOSITION } from './approval.ts'
-import { secretReason, workspaceRelative } from './protected-paths.ts'
+import { checkWrite, secretReason, workspaceRelative } from './protected-paths.ts'
 
 export interface CommandContext {
   platform: NodeJS.Platform
@@ -65,6 +65,14 @@ export interface CommandContext {
   localBin(name: string): boolean
   /** A secrets file (protected-paths.ts) lies under this directory. */
   hasSecretsUnder(dir: string): boolean
+  /** `p` with symlinks and junctions resolved (on its deepest existing
+   *  ancestor, so a path that does not exist yet still resolves). A link
+   *  inside the workspace can lead out of it; paths are judged by this. */
+  realPath(p: string): string
+  /** A link under this directory that leads outside `roots` and `readRoots`,
+   *  as a path relative to `dir`; null when there is none. A recursive search
+   *  that follows links (rg -L, grep -R, findstr /s) would read through it. */
+  linkOutUnder(dir: string): string | null
   /** The same context in another folder: what a chain's `cd` moves to.
    *  Absent: a chain that changes folder asks. */
   at?(cwd: string): CommandContext
@@ -85,10 +93,11 @@ export type CommandTier =
       reason: string
       /** Set for lines that discard work: asked every time, no "Always allow". */
       neverAlways?: string
-      /** In a `&&` chain whose other parts are all safe: the one part that
-       *  asks. "Always allow" is offered for it, and an allowed prefix is
-       *  matched against it. */
-      asks?: string
+      /** The parts of the line that ask, each with the folder it runs in
+       *  (after a chain's `cd`). The person's rules are matched against each,
+       *  and "Always allow" is offered for each (command-rules.ts). Absent:
+       *  the whole line, as one part. */
+      asks?: { part: string; cwd: string }[]
     }
 
 const c = (reason: string, neverAlways?: string): CommandTier => (neverAlways ? { tier: 'C', reason, neverAlways } : { tier: 'C', reason })
@@ -148,13 +157,21 @@ function pathProblem(word: string, kind: PathKind, ctx: CommandContext, recursiv
   const absolute = path.resolve(ctx.cwd, glob ? path.dirname(word) : word)
   const allowed = [...ctx.roots, ...ctx.readRoots]
   if (!inside(allowed, absolute)) return `"${word}" is outside the workspace`
-  const rel = workspaceRelative(allowed, absolute) ?? ''
-  if (rel.split('/').includes('.git')) return `"${word}" is inside .git`
-  if (rel === '.yellowscript/shadow' || rel.startsWith('.yellowscript/shadow/')) return `"${word}" is the checkpoint repository`
+  // A link inside the workspace can lead out of it (workspace-path.ts's threat
+  // model): judge where the path really is, as the file tools do.
+  const real = ctx.realPath(absolute)
+  const realAllowed = allowed.map((root) => ctx.realPath(root))
+  if (!inside(realAllowed, real)) return `"${word}" leads outside the workspace through a link`
+  for (const rel of [workspaceRelative(allowed, absolute) ?? '', workspaceRelative(realAllowed, real) ?? '']) {
+    if (rel.split('/').includes('.git')) return `"${word}" is inside .git`
+    if (rel === '.yellowscript/shadow' || rel.startsWith('.yellowscript/shadow/')) return `"${word}" is the checkpoint repository`
+  }
   if (kind === 'content') {
-    if (!glob && secretReason(absolute)) return `"${word}" may hold secrets`
+    if (!glob && (secretReason(absolute) || secretReason(real))) return `"${word}" may hold secrets`
     if (glob && globCouldMatchSecret(path.basename(word))) return `"${word}" could match a file that holds secrets`
-    if (recursive && ctx.hasSecretsUnder(absolute)) return `a file that may hold secrets is under "${word}"`
+    if (recursive && ctx.hasSecretsUnder(real)) return `a file that may hold secrets is under "${word}"`
+    const link = recursive ? ctx.linkOutUnder(real) : null
+    if (link !== null) return `"${word}" holds a link that leads outside the workspace (${link})`
   }
   return null
 }
@@ -167,6 +184,26 @@ function globCouldMatchSecret(pattern: string): boolean {
   const source = pattern.toLowerCase().replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')
   const regex = new RegExp(`^${source}$`)
   return SECRET_SAMPLES.some((name) => regex.test(name))
+}
+
+/**
+ * What a command may read and write in this context, for the person's rules
+ * (command-rules.ts): read what the read tools could; write a file inside the
+ * workspace (where it really is) that is not .git, a checkpoint, a secrets
+ * file, or a file Yellowscript asks about or refuses to write (protected-paths.ts).
+ */
+export function pathChecks(ctx: CommandContext): { readable(word: string): boolean; writable(word: string): boolean } {
+  return {
+    readable: (word) => !/[*?]/.test(word) && pathProblem(word, 'content', ctx, false) === null,
+    writable: (word) => {
+      if (/[*?]/.test(word)) return false
+      const absolute = path.resolve(ctx.cwd, word)
+      if (!inside(ctx.roots, absolute)) return false
+      if (!inside(ctx.roots.map((root) => ctx.realPath(root)), ctx.realPath(absolute))) return false
+      if (pathProblem(word, 'content', ctx, false) !== null) return false
+      return checkWrite(ctx.roots, absolute, { before: '', after: '', isDeleted: true }) === null
+    },
+  }
 }
 
 function checkPaths(words: readonly string[], kind: PathKind, ctx: CommandContext, recursive = false): string | null {
@@ -294,6 +331,12 @@ function findRule(args: readonly string[], ctx: CommandContext): CommandTier {
 
 function tierA(program: string, args: readonly string[], ctx: CommandContext): CommandTier | null {
   const positional = args.filter((a) => !isFlag(a, ctx.platform))
+
+  // Prints the text it was given (expansion and redirects were refused
+  // above): the markers models put between the parts of a chain
+  // (`… && echo DONE`, `echo.`), 2026-12-08. Alone, ys_run_command refuses it
+  // as doing nothing.
+  if (program === 'echo' || program === 'echo.') return { tier: 'A', rule: 'printing text (echo)' }
 
   if (LISTING.has(program)) {
     const problem = checkPaths(positional, 'names', ctx)
@@ -501,18 +544,23 @@ export function pidsIn(line: string): number[] {
 // --- The classifier --------------------------------------------------------------
 
 /**
- * `line` without redirects that only move or drop stderr: `2>&1`, `2>nul`,
- * `2>/dev/null`, `2>$null`, outside quotes. The run captures stdout and stderr
- * apart and shows both, so these change nothing a command does, and models add
- * one to nearly every line (`npx svelte-kit sync 2>&1`), which made a line
- * the person had allowed ask every time (2026-11-24). A redirect into a file
- * is real writing and stays.
+ * `line` without redirects that only move output between stdout and stderr or
+ * drop it: `2>&1`, `1>&2`, `2>nul`, `> NUL`, `>/dev/null`, `>$null`, outside
+ * quotes. The run captures stdout and stderr apart and shows both, so these
+ * change nothing a command does to files, and models add one to nearly every
+ * line (`npx svelte-kit sync 2>&1`, `curl … > NUL`), which made a line the
+ * person had allowed ask every time (2026-11-24, 2026-12-08). A redirect into
+ * a file is real writing and stays.
  */
 export function withoutStderrRedirects(line: string): string {
   return line
     .split(/("[^"]*"|'[^']*')/)
     .map((piece, i) =>
-      i % 2 === 1 ? piece : piece.replace(/(^|\s)2>\s*(?:&1|nul|\/dev\/null|\$null)(?=\s|&&|$)/gi, '$1').replace(/[ \t]{2,}/g, ' '),
+      i % 2 === 1
+        ? piece
+        : piece
+            .replace(/(^|\s)(?:[12]?>>?)\s*(?:&[12]|nul|\/dev\/null|\$null)(?=\s|[&|;]|$)/gi, '$1')
+            .replace(/[ \t]{2,}/g, ' '),
     )
     .join('')
     .trim()
@@ -522,9 +570,11 @@ export function withoutStderrRedirects(line: string): string {
 export function classifyCommand(rawLine: string, ctx: CommandContext): CommandTier {
   const line = withoutStderrRedirects(rawLine)
   if (SHELL_COMPOSITION.test(line)) {
-    // `a && b`, and nothing else: each part on its own.
-    const chain = andChain(line, ctx.platform)
-    return chain ? classifyChain(chain, ctx) : c('the line pipes, redirects, or chains other than with &&')
+    // `a && b`, `a & b`, `a | b`…: each part on its own.
+    const parts = splitLine(line, ctx.platform)
+    if (!parts) return c('the line runs a subshell, a second line, or a background job, or its quotes do not balance')
+    if (parts.length === 1) return c('the line redirects, or has & | ; < > inside quotes')
+    return classifyChain(parts, ctx)
   }
   if (EXPANSION.test(line)) return c('the line uses shell expansion ($, %, !, ^, braces or ~)')
   if (ctx.platform === 'win32' && line.includes("'")) return c("cmd.exe does not treat ' as a quote")
@@ -550,37 +600,66 @@ export function classifyCommand(rawLine: string, ctx: CommandContext): CommandTi
   return b ?? a ?? c('not on the safe lists')
 }
 
-// --- && chains ----------------------------------------------------------------
+// --- Compound lines ------------------------------------------------------------
+
+/** One command of a compound line, and what joins it to the one before. */
+export interface LinePart {
+  text: string
+  /** Null for the first part. */
+  joinedBy: '&&' | '||' | '|' | '&' | ';' | null
+}
 
 /**
- * The parts of a line joined only by `&&` outside quotes, or null when it
- * composes any other way (a pipe, `;`, `||`, a redirect, a subshell).
+ * The commands of a compound line, split outside quotes on `&&`, `||` and
+ * `|`, and on `&` (cmd.exe runs one after the other) on Windows or `;` on
+ * POSIX. Null when it can't be split safely: a substitution or second line,
+ * a POSIX `&` (a background job), unbalanced quotes, or an empty part. A
+ * redirect stays inside its part, which then asks.
  */
-export function andChain(line: string, platform: NodeJS.Platform): string[] | null {
-  const parts: string[] = []
+export function splitLine(line: string, platform: NodeJS.Platform): LinePart[] | null {
+  if (/[`\n\r]|\$\(|\$\{/.test(line)) return null
+  const parts: LinePart[] = []
   let current = ''
+  let joinedBy: LinePart['joinedBy'] = null
   let quote: string | null = null
+  const cut = (sep: NonNullable<LinePart['joinedBy']>) => {
+    parts.push({ text: current.trim(), joinedBy })
+    current = ''
+    joinedBy = sep
+  }
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]!
+    const next = line[i + 1]
+    const prev = line[i - 1]
     if (quote) {
       if (ch === quote) quote = null
       current += ch
     } else if (ch === '"' || (ch === "'" && platform !== 'win32')) {
       quote = ch
       current += ch
-    } else if (ch === '&' && line[i + 1] === '&') {
-      parts.push(current)
-      current = ''
+    } else if (ch === '&' && next === '&') {
+      cut('&&')
       i++
+    } else if (ch === '|' && next === '|') {
+      cut('||')
+      i++
+    } else if (ch === '|') {
+      cut('|')
+    } else if (ch === '&' && (prev === '>' || prev === '<')) {
+      current += ch // `>&2`: a redirect, judged inside its part
+    } else if (ch === '&') {
+      if (platform !== 'win32') return null
+      cut('&')
+    } else if (ch === ';' && platform !== 'win32') {
+      cut(';')
     } else {
       current += ch
     }
   }
   if (quote) return null
-  parts.push(current)
-  const trimmed = parts.map((p) => p.trim())
-  if (trimmed.length < 2 || trimmed.some((p) => p === '' || SHELL_COMPOSITION.test(p))) return null
-  return trimmed
+  parts.push({ text: current.trim(), joinedBy })
+  if (parts.some((p) => p.text === '')) return null
+  return parts
 }
 
 /** A `cd` part: the folder it moves to, a refusal, or null when it is not a cd. */
@@ -596,6 +675,8 @@ function cdStep(part: string, ctx: CommandContext): { to: string } | CommandTier
   if (args.length > 1) return c('cd is given more than one folder')
   const to = path.resolve(ctx.cwd, args[0]!)
   if (!inside(ctx.roots, to)) return c(`cd ${args[0]} leaves the workspace`)
+  // Through a link, the rest of the chain would run in another project.
+  if (!inside(ctx.roots.map((root) => ctx.realPath(root)), ctx.realPath(to))) return c(`cd ${args[0]} leaves the workspace through a link`)
   // cmd.exe's cd changes another drive's folder without moving there.
   if (ctx.platform === 'win32' && !switchesDrive && path.parse(to).root.toLowerCase() !== path.parse(ctx.cwd).root.toLowerCase()) {
     return c('cd to another drive without /d does not move there')
@@ -604,24 +685,31 @@ function cdStep(part: string, ctx: CommandContext): { to: string } | CommandTier
 }
 
 /**
- * A `&&` chain, part by part: safe when every part would be on its own, with
- * a leading `cd` into a workspace folder moving where the rest is judged
- * from. Models write `cd Crestline && npm run check` for nearly everything
- * (2026-11-24), and as a whole line it asked every time, with no "Always
- * allow". When exactly one part asks, the tier says which (`asks`).
+ * A compound line, part by part: safe when every part would be on its own,
+ * with a `cd` into a workspace folder moving where the rest is judged from.
+ * Models write `cd Crestline && npm run check` for nearly everything
+ * (2026-11-24), and on Windows chain with a bare `&` and pipe curl into
+ * findstr (2026-12-08); as whole lines those asked every time, with no
+ * "Always allow". The parts that ask are listed (`asks`), so the person's
+ * rules can be matched against each (command-rules.ts decideCommand).
  */
-function classifyChain(parts: readonly string[], ctx: CommandContext): CommandTier {
+function classifyChain(parts: readonly LinePart[], ctx: CommandContext): CommandTier {
   let here = ctx
   const rules: string[] = []
   const lines: string[] = []
   let rewritten = false
   let env: Record<string, string> | undefined
   let projectCheck = false
-  let asking: { part: string; tier: Extract<CommandTier, { tier: 'C' }> } | null = null
-  for (const part of parts) {
+  const asking: { part: string; cwd: string; reason: string }[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!.text
     const moved = cdStep(part, here)
     if (moved && 'tier' in moved) return moved
     if (moved) {
+      // A cd carries only into what runs after it: `&&`, `&`, `;`. After
+      // `||` the rest runs where the cd failed; a pipe runs both at once.
+      const after = parts[i + 1]?.joinedBy
+      if (after === '||' || after === '|' || parts[i]!.joinedBy === '|') return c(`cd is joined by ${after === '||' ? '||' : 'a pipe'}`)
       if (moved.to !== here.cwd) {
         const next = here.at?.(moved.to)
         if (!next) return c('the chain changes folder')
@@ -632,10 +720,9 @@ function classifyChain(parts: readonly string[], ctx: CommandContext): CommandTi
     }
     const tier = classifyCommand(part, here)
     if (tier.tier === 'C') {
-      // Discards work, or a second part that asks: the whole line asks, with no "Always allow".
+      // A part that discards work: the whole line asks, with no "Always allow".
       if (tier.neverAlways) return { ...tier, reason: `"${part}": ${tier.reason}` }
-      if (asking) return c(`more than one part asks ("${asking.part}", "${part}")`)
-      asking = { part, tier }
+      asking.push({ part, cwd: here.cwd, reason: tier.reason })
       lines.push(part)
       continue
     }
@@ -645,9 +732,15 @@ function classifyChain(parts: readonly string[], ctx: CommandContext): CommandTi
     lines.push(tier.run ?? part)
     if (tier.env) env = { ...env, ...tier.env }
   }
-  if (asking) return { tier: 'C', reason: `"${asking.part}": ${asking.tier.reason}`, asks: asking.part }
+  if (asking.length) {
+    return {
+      tier: 'C',
+      reason: asking.map((a) => `"${a.part}": ${a.reason}`).join('; '),
+      asks: asking.map(({ part, cwd }) => ({ part, cwd })),
+    }
+  }
   const result: CommandTier = { tier: projectCheck ? 'B' : 'A', rule: rules.join('; ') || 'changing folder (cd)' }
-  if (rewritten) result.run = lines.join(' && ')
+  if (rewritten) result.run = lines.map((l, i) => (i === 0 ? l : `${parts[i]!.joinedBy} ${l}`)).join(' ')
   if (env) result.env = env
   return result
 }

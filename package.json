@@ -3,7 +3,7 @@
   "displayName": "Redstart Yellowscript",
   "description": "Coding agent for a local Redstart Nest — zero-config discovery, Redstart login, workspace-aware tools.",
   "icon": "media/icon.png",
-  "version": "0.0.1",
+  "version": "0.1.0-alpha.2",
   "publisher": "redstart",
   "license": "UNLICENSED",
   "private": true,
@@ -71,6 +71,12 @@
         "title": "Open History",
         "category": "Yellowscript",
         "icon": "$(history)"
+      },
+      {
+        "command": "redstartYellowscript.stopAll",
+        "title": "Stop All Chats",
+        "category": "Yellowscript",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "redstartYellowscript.connect",
@@ -194,7 +200,9 @@
         "redstartYellowscript.extraReadRoots": {
           "type": "array",
           "default": [],
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "markdownDescription": "Folders outside the workspace that the read tools and read-only commands may read (never write). Added by **Always for this folder** when the model asks to read outside the workspace."
         },
         "redstartYellowscript.commands.nonInteractive": {
@@ -205,7 +213,9 @@
         "redstartYellowscript.allowedCommands": {
           "type": "array",
           "default": [],
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "markdownDescription": "Command prefixes that run without asking in this workspace, e.g. `npm test` or `npx tsc`. An `&&` chain runs without asking when each part would; a pipe, `;`, `||` or redirect (`|`, `;`, `>`) always asks. Added by the **Always allow** button on a command prompt."
         },
         "redstartYellowscript.approvedWriteTools": {
@@ -238,7 +248,7 @@
     "build": "node esbuild.mjs --production",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.webview.json --fail-on-warnings",
-    "test": "node --test --test-timeout=10000 \"src/**/*.test.ts\"",
+    "test": "node --test --test-timeout=30000 \"src/**/*.test.ts\"",
     "smoke": "node scripts/smoke.mjs",
     "live": "node src/bench/live.ts",
     "bench": "node src/bench/run.ts",

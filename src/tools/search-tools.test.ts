@@ -157,6 +157,19 @@ describe('ys_grep — degraded mode', () => {
     assert.ok(!result.content.includes('secret.txt'))
   })
 
+  test('a file as the path searches that file, shown under the path asked for', async () => {
+    const result = await tool.execute({ pattern: 'SENTINEL', path: 'src/a.ts' }, ctx)
+    assert.equal(result.isError, false)
+    assert.match(result.content, /src\/a\.ts\n\s+2: export const SENTINEL = 1/)
+    assert.ok(!result.content.includes('b.ts'), 'searched beyond the file')
+  })
+
+  test('a path that does not exist says so', async () => {
+    const result = await tool.execute({ pattern: 'SENTINEL', path: 'src/missing' }, ctx)
+    assert.equal(result.isError, true)
+    assert.match(result.content, /"src\/missing" does not exist/)
+  })
+
   test('requires a pattern', async () => {
     assert.equal((await tool.execute({}, ctx)).isError, true)
     assert.equal((await tool.execute({ pattern: '' }, ctx)).isError, true)
@@ -281,6 +294,25 @@ describe('ys_grep — ripgrep', { skip: skipRg }, () => {
     const result = await createGrepTool(RG as string).execute({ pattern: '(unclosed' }, ctx)
     assert.equal(result.isError, true)
     assert.match(result.content, /Search failed/)
+    // The reason, not just rg's "regex parse error:" header line.
+    assert.match(result.content, /unclosed group/)
+    assert.match(result.content, /"literal": true/)
+  })
+
+  // Before the fix a file became rg's working directory: "spawn rg.exe ENOENT"
+  // on Windows (phoenix-jetlag-webapp, 2026-12).
+  test('a file as the path searches that file', async () => {
+    const result = await createGrepTool(RG as string).execute({ pattern: 'SENT.NEL', path: 'src/a.ts' }, ctx)
+    assert.equal(result.isError, false, result.content)
+    assert.match(result.content, /src\/a\.ts\n\s+2: export const SENTINEL = 1/)
+    assert.ok(!result.content.includes('b.ts'), 'searched beyond the file')
+  })
+
+  test('a path that does not exist says so, not that rg is missing', async () => {
+    const result = await createGrepTool(RG as string).execute({ pattern: 'x', path: 'src/missing' }, ctx)
+    assert.equal(result.isError, true)
+    assert.match(result.content, /does not exist/)
+    assert.ok(!result.content.includes('ENOENT'))
   })
 
   test('no matches is not an error — rg exit code 1', async () => {

@@ -30,6 +30,25 @@ describe('replaceSection', () => {
     assert.deepEqual(parseNotes(replaceSection(text, 'A', '  ')).sections.map((s) => s.title), ['B'])
   })
 
+  test('a text that repeats the section heading does not make a second section', () => {
+    const text = replaceSection('', 'How to run and check', '## How to run and check\nnpm run dev')
+    assert.deepEqual(parseNotes(text).sections, [{ title: 'How to run and check', body: 'npm run dev' }])
+  })
+
+  test('a heading inside the text cannot split it into sections of its own', () => {
+    const text = replaceSection('', 'Gotchas', 'one\n## Vite\nport lock')
+    assert.deepEqual(parseNotes(text).sections, [{ title: 'Gotchas', body: 'one\n### Vite\nport lock' }])
+  })
+
+  test('a file that already holds a duplicate section heals on the next write', () => {
+    const before = '# Notes\n\n## How to run\n\nnew\n\n## Layout\n\nx\n\n## How to run\n\nstale\n'
+    assert.deepEqual(parseNotes(replaceSection(before, 'How to run', 'newer')).sections, [
+      { title: 'How to run', body: 'newer' },
+      { title: 'Layout', body: 'x' },
+    ])
+    assert.deepEqual(parseNotes(replaceSection(before, 'How to run', '')).sections.map((s) => s.title), ['Layout'])
+  })
+
   test("keeps the person's own preamble", () => {
     const text = replaceSection('# My notes\n\nWritten by me.\n\n## Old\n\nx\n', 'New', 'y')
     assert.match(text, /^# My notes\n\nWritten by me\.\n\n## Old\n\nx\n\n## New\n\ny\n$/)

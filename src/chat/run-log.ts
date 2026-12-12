@@ -44,6 +44,14 @@ export const RUN_LOG_HEADER = '[What this run did]'
  */
 export const RUN_LOG_NOTE = '(From Yellowscript, not the person: what the reply above actually did.)'
 
+/**
+ * The log of a reply that made no tool call but said work was done
+ * (agent/phantom-call.ts, 'claimed'). Without it nothing contradicts the claim
+ * when the reply is replayed, and the model went on to repeat it: "verified on
+ * disk" again, a quoted grep that never ran, a screenshot nobody sent.
+ */
+export const NOTHING_RAN = '[No tool ran: nothing in the reply above was read, run or changed]'
+
 type FileState = 'created' | 'changed' | 'deleted'
 
 function listNames(names: readonly string[]): string {

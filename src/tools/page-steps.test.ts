@@ -39,6 +39,12 @@ describe('parseSteps', () => {
       [[{ click: 5 }], /CSS selector or \[x, y\]/],
       [[{ type: 'x', into: 3 }], /"into" takes a CSS selector/],
       [Array.from({ length: MAX_STEPS + 1 }, () => ({ wait_ms: 1 })), /At most 20 steps/],
+      // Sent by a model (phoenix-jetlag-webapp): each names the key and the fix.
+      [[{ wait_ms: 1 }, { eval: 'location.href' }], /Step 2: "eval" is not a step: put it at the top level/],
+      [[{ press: 'Enter' }], /write \{"key": "Enter"\}/],
+      [[{ type: 'hi', into: '#username', text: 'pat' }], /"text": the text goes in "type" itself/],
+      [[{ type: 'inspect', selector: '.admin-btn' }], /\{"inspect": "\.admin-btn"\}/],
+      [[{ click: '#a', bogus: 1 }], /"bogus" is not something a step takes/],
     ]
     for (const [raw, message] of bad) {
       const parsed = parseSteps(raw)

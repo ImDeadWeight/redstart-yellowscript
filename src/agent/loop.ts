@@ -550,7 +550,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
               const parser = fallbackParser()
               if (reason && !(parser && parseToolCallsFromTurn(result.content, result.reasoning, parser).length > 0)) {
                 phantoms++
-                handlers.onNotice?.('Dropped a reply that described tool calls without making them; asking again.')
+                handlers.onNotice?.(
+                  reason === 'claimed'
+                    ? 'Dropped a reply that said work was done, but no tool ran; asking again.'
+                    : 'Dropped a reply that described tool calls without making them; asking again.',
+                )
                 pendingNote = phantomNote(reason)
                 acc.content = ''
                 acc.reasoning = ''
@@ -973,6 +977,22 @@ function withRejectedNote(result: ToolResult): ToolResult {
   return next
 }
 
+/**
+ * How a command ended, for its one-line summary: "ran", "failed (exit 2)",
+ * "failed (timed out)". It used to read "failed without asking (package
+ * script …)", which put how it was approved where the result goes and left
+ * out the exit code. The output's first line carries it (command-run.ts).
+ */
+export function commandStatus(output: { text: string; isError: boolean }): string {
+  if (!output.isError) return 'ran'
+  const head = output.text.split('\n', 1)[0] ?? ''
+  const exit = /^Exit code (-?\d+)/.exec(head)
+  if (exit) return `failed (exit ${exit[1]})`
+  if (/^Timed out/.test(head)) return 'failed (timed out)'
+  if (/^Ended by signal/.test(head)) return 'failed (stopped)'
+  return 'failed'
+}
+
 /** Replace a pending-command result's text with the captured output, or a rejected
  *  note. `output` is the captured stdout/stderr (already budgeted by the caller) or
  *  null if the user declined — in which case the model is told it was not run. */
@@ -991,7 +1011,7 @@ function withCommandNote(result: ToolResult, outcome: CommandOutcome | string | 
   const next: ToolResult = {
     ...result,
     content: output.text,
-    summary: `${result.summary.replace(/ \(pending approval\)$/, '')} — ${output.isError ? 'failed' : 'ran'}${output.autoRule ? ` without asking (${output.autoRule})` : ''}`,
+    summary: `${result.summary.replace(/ \(pending approval\)$/, '')} — ${commandStatus(output)}${output.autoRule ? ` · auto-approved: ${output.autoRule}` : ''}`,
     isError: output.isError,
   }
   delete next.pendingCommand

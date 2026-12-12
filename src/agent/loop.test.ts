@@ -11,6 +11,7 @@ import {
   callSignature,
   callKind,
   STAGNATION_OFF,
+  commandStatus,
   withHostTools,
   withTailNotes,
   HARNESS_NOTE_HEADER,
@@ -886,8 +887,8 @@ describe('runAgentLoop — a run that is going nowhere', () => {
           }
           return streamResult({ reasoning, aborted: signal?.aborted === true })
         }
-        handlers.onContent?.('Fixed.')
-        return streamResult({ content: 'Fixed.' })
+        handlers.onContent?.('The answer is 42.')
+        return streamResult({ content: 'The answer is 42.' })
       },
     }
     const seen: string[] = []
@@ -897,7 +898,7 @@ describe('runAgentLoop — a run that is going nowhere', () => {
     // No tool result yet: the note is a user message.
     assert.equal(requests[1]!.messages.at(-1)!.role, 'user')
     assert.match(String(requests[1]!.messages.at(-1)!.content), /going in a circle/)
-    assert.equal(result.content, 'Fixed.')
+    assert.equal(result.content, 'The answer is 42.')
     assert.equal(result.stopReason, 'complete')
     assert.equal(result.aborted, false)
   })
@@ -913,8 +914,8 @@ describe('runAgentLoop — a run that is going nowhere', () => {
           for (let i = 0; i < 2000 && !signal?.aborted; i++) handlers.onToolCalls?.([{ index: 0, function: { arguments: 'unit testing, ' } }])
           return streamResult({ aborted: signal?.aborted === true })
         }
-        handlers.onContent?.('Done.')
-        return streamResult({ content: 'Done.' })
+        handlers.onContent?.('The answer is 42.')
+        return streamResult({ content: 'The answer is 42.' })
       },
     }
     const seen: string[] = []
@@ -929,7 +930,7 @@ describe('runAgentLoop — a run that is going nowhere', () => {
     assert.ok(drafts.length > 3 && drafts.every(([tool]) => tool === 'ys_run_command'), JSON.stringify(drafts.slice(0, 3)))
     assert.ok(drafts.at(-1)![1] < 5_000, 'caught within a few thousand characters, not ten minutes')
     assert.equal(result.toolRuns.length, 0, 'the half-written call did not run')
-    assert.equal(result.content, 'Done.')
+    assert.equal(result.content, 'The answer is 42.')
   })
 
   test('every request caps the reply; a reply cut off at the cap is asked for again once, then the run stops', async () => {
@@ -1084,5 +1085,15 @@ describe('runAgentLoop — keeping what a recovery taught (keep-nudge.ts)', () =
     const client = scriptedStreamer([run('npx sv create . --yes'), run('npx sv create .'), streamResult({ content: 'Done.' })])
     await runAgentLoop({ client, request: baseRequest, tools: registry(), toolContext, approveCommand: gate, keepNudges: false })
     assert.ok(!client.requests.some((r) => r.messages.some((m) => String(m.content).includes('worked after'))))
+  })
+})
+
+describe('commandStatus', () => {
+  test('says how a command ended, with the exit code', () => {
+    assert.equal(commandStatus({ text: 'Exit code 0 · 1.2s\nok', isError: false }), 'ran')
+    assert.equal(commandStatus({ text: 'Exit code 2 · 4.0s\nsvelte-check found 1 error', isError: true }), 'failed (exit 2)')
+    assert.equal(commandStatus({ text: 'Timed out after 30s and was stopped (exit code none).', isError: true }), 'failed (timed out)')
+    assert.equal(commandStatus({ text: 'Ended by signal SIGTERM · 3s', isError: true }), 'failed (stopped)')
+    assert.equal(commandStatus({ text: 'Could not start the command', isError: true }), 'failed')
   })
 })

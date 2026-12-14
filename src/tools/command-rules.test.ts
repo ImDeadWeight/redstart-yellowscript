@@ -252,3 +252,44 @@ describe('decisionFor', () => {
     assert.ok(d.kind === 'ask' && d.offer[0] === 'npm install')
   })
 })
+
+describe('a read outside the workspace offers its folder (2026-12-14 Blueprints chat)', () => {
+  // A sibling project with a package.json: the folder the read tools offer too.
+  const other = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-other-')))
+  fs.writeFileSync(path.join(other, 'package.json'), '{}')
+  fs.mkdirSync(path.join(other, 'daemon'))
+  const file = path.join(other, 'daemon', 'routes.mjs')
+  fs.writeFileSync(file, 'export const x = 1\n')
+  after(() => fs.rmSync(other, { recursive: true, force: true }))
+  const reading = platform === 'win32' ? 'type' : 'cat'
+  const search = platform === 'win32' ? `findstr /n /c:"export" "${file}"` : `grep -n export "${file}"`
+  const allowedIn = (roots: string[]): CommandContext => {
+    const ctx = nodeCommandContext({ cwd: work, roots: [work], readRoots: roots, builtInSafe: true, projectChecks: true, background: false })
+    return { ...ctx, at: () => ctx }
+  }
+
+  it('asks, offering to read the project folder, not the exact line', () => {
+    for (const line of [search, `${reading} "${file}"`, `${platform === 'win32' ? 'dir /b' : 'ls'} "${path.join(other, 'daemon')}"`]) {
+      const d = decideCommand(line, context(), [])
+      assert.ok(d.kind === 'ask', line)
+      assert.deepEqual(d.offer, [], line)
+      assert.deepEqual(d.readRoots, [other], line)
+    }
+  })
+
+  it('once the folder is allowed, the same reads run without asking', () => {
+    assert.equal(decideCommand(search, allowedIn([other]), []).kind, 'safe')
+  })
+
+  it('in a chain, the folder and the other part\'s rule are offered together', () => {
+    const d = decideCommand(`${reading} "${file}" && npm install left-pad`, context(), [])
+    assert.ok(d.kind === 'ask' && d.offer[0] === 'npm install', JSON.stringify(d))
+    assert.deepEqual(d.readRoots, [other])
+    assert.equal(alwaysLabel(d.offer, d.readRoots), `Always allow reading ${other} and "npm install"`)
+  })
+
+  it('a folder that is never read gets no folder offer', () => {
+    const d = decideCommand(`${reading} "${path.join(os.homedir(), '.ssh', 'config')}"`, context(), [])
+    assert.ok(d.kind === 'ask' && d.readRoots === undefined, JSON.stringify(d))
+  })
+})

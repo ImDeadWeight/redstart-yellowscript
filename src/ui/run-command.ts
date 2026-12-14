@@ -53,6 +53,9 @@ export interface CommandGateDeps {
   conversationId?: string
   /** Run one-shot commands with CI=1 so CLIs skip their prompts. */
   nonInteractive?: () => boolean
+  /** "Always allow reading <folder>": add it to extraReadRoots, the folders
+   *  the read tools and read-only commands may read. */
+  allowReadRoot: (folder: string) => Promise<void>
 }
 
 
@@ -67,7 +70,8 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
     const decision = decisionFor(pending, allowedCommands(), deps.decide)
     const safe = decision.kind === 'safe' ? decision : null
     if (decision.kind === 'ask') {
-      const always = alwaysLabel(decision.offer)
+      const readRoots = decision.readRoots ?? []
+      const always = alwaysLabel(decision.offer, readRoots)
       const script = pending.script
       const where = decision.neverAlways ? `in ${pending.label}. Asked every time: ${decision.neverAlways}.` : `in ${pending.label}`
       const choice = await deps.ask({
@@ -84,7 +88,10 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
         ],
       })
       if (choice === 'deny') return null
-      if (choice === 'always' && always) await allowCommands(decision.offer)
+      if (choice === 'always' && always) {
+        if (decision.offer.length) await allowCommands(decision.offer)
+        for (const folder of readRoots) await deps.allowReadRoot(folder)
+      }
     }
 
     const channel = deps.channel
@@ -118,8 +125,9 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
       ...(signal ? { signal } : {}),
       onOutput: (chunk) => channel.append(stripAnsi(chunk)),
     })
-    const text = formatCommandRun(run)
+    const ran = safe?.run ?? pending.command
+    const text = formatCommandRun(run, ran)
     channel.appendLine(`[${text.split('\n')[0]}]`)
-    return { text, isError: runFailed(run), exitCode: run.exitCode, ...auto }
+    return { text, isError: runFailed(run, ran), exitCode: run.exitCode, ...auto }
   }
 }

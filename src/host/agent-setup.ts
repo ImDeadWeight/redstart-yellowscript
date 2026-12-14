@@ -38,6 +38,11 @@ export interface AgentSetupDeps {
 export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
   const { tasks, tooling } = deps
 
+  /** "Always for this folder", from a read tool or a read-only command. */
+  const allowReadRoot = async (folder: string) => {
+    await config().update('extraReadRoots', [...new Set([...extraReadRoots(), folder])], vscode.ConfigurationTarget.Workspace)
+  }
+
   /** What the command classifier needs to know about this workspace and run. */
   const commandContextFor = (conversationId: string, pending: PendingCommand): CommandContext =>
     nodeCommandContext({
@@ -70,9 +75,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
     workspace: {
       roots: workspaceRoots,
       readRoots: extraReadRoots,
-      allowReadRoot: async (folder) => {
-        await config().update('extraReadRoots', [...new Set([...extraReadRoots(), folder])], vscode.ConfigurationTarget.Workspace)
-      },
+      allowReadRoot,
     },
     tools: () => tooling.current(),
     project: () => deps.projects.linked(),
@@ -98,6 +101,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
           decide: (command, allowed) => decideCommand(command.command, commandContextFor(conversationId, command), allowed),
           conversationId,
           nonInteractive: () => config().get<boolean>('commands.nonInteractive') !== false,
+          allowReadRoot,
         }),
     },
     diagnosticsAfterWrite,

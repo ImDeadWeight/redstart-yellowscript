@@ -39,7 +39,7 @@ export function createGlobTool(ripgrepPath: string | null): Tool {
     definition: {
       name: assertWorkspaceToolName('ys_glob'),
       description:
-        'Find workspace files by glob pattern; returns paths, not contents. ' +
+        'Find files by glob pattern; returns paths, not contents. ' +
         (degraded ? '.gitignore is not being applied.' : 'Respects .gitignore.') +
         ` At most ${MAX_GLOB_RESULTS} paths.`,
       inputSchema: {
@@ -51,7 +51,7 @@ export function createGlobTool(ripgrepPath: string | null): Tool {
           },
           path: {
             type: 'string',
-            description: 'Optional directory to search under.',
+            description: 'Optional directory to search under; may be absolute.',
           },
         },
         required: ['pattern'],

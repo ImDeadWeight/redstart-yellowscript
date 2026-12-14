@@ -29,6 +29,7 @@ import type {
   QuestionItemView,
   QuestionView,
   ToolCardView,
+  RequestStats,
   TurnStats,
 } from './protocol.ts'
 import { ApprovalQueue, type ApprovalRequest } from './approvals.ts'
@@ -622,6 +623,10 @@ export class ChatSession {
                 this.emitState()
                 this.deps.onContextTrimmed?.(report)
               },
+              onRequestTimings: (timings: StreamTimings, trimmed: boolean) => {
+                const stats = requestStats(timings, trimmed)
+                if (stats) turn.requests = [...(turn.requests ?? []), stats]
+              },
               // Each new request: the meter shows what the last one filled.
               onIteration: (iteration: number) => {
                 if (iteration > 1) this.emitState()
@@ -694,6 +699,11 @@ export class ChatSession {
           })
         : await client.streamChatCompletion(this.buildRequest(null), handlers, controller.signal)
       if (registry) this.deps.onAgentResult?.(result as AgentResult)
+      // Without tools the turn was one request: its numbers are the result's.
+      if (!registry && result.timings) {
+        const stats = requestStats(result.timings, false)
+        if (stats) turn.requests = [stats]
+      }
 
       turn.streaming = false
       turn.aborted = result.aborted
@@ -989,6 +999,17 @@ function buildStats(timings: StreamTimings | undefined, finishReason: string | u
   if (used !== undefined) stats.contextTokens = used
   if (finishReason) stats.finishReason = finishReason
   return Object.keys(stats).length > 0 ? stats : undefined
+}
+
+/** One request's numbers as saved on the turn; null when the server sent no
+ *  prompt count (not llama-server, or an older one). */
+export function requestStats(timings: StreamTimings, trimmed: boolean): RequestStats | null {
+  if (typeof timings.prompt_n !== 'number') return null
+  const stats: RequestStats = { read: timings.prompt_n, cached: timings.cache_n ?? 0 }
+  if (typeof timings.predicted_n === 'number') stats.out = timings.predicted_n
+  if (typeof timings.prompt_ms === 'number') stats.ms = Math.round(timings.prompt_ms)
+  if (trimmed) stats.trimmed = true
+  return stats
 }
 
 /** What a request filled of the window: its prompt, cached or not, and the reply. */

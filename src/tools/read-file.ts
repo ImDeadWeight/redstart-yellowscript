@@ -46,14 +46,14 @@ export function createReadFileTool(symbols: SymbolProvider | null = null): Tool 
     definition: {
       name: assertWorkspaceToolName('ys_read_file'),
       description:
-        'Read a workspace text file, with 1-based line numbers. A large file is truncated: page ' +
+        'Read a text file, with 1-based line numbers. A large file is truncated: page ' +
         'through it with offset and limit instead of re-reading it whole.',
       inputSchema: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: 'Workspace-relative, e.g. "src/index.ts".',
+            description: 'Workspace-relative, e.g. "src/index.ts"; absolute outside it.',
           },
           offset: {
             type: 'integer',
@@ -223,7 +223,7 @@ function pathFailure(err: unknown, requested: string): ToolResult {
       return toolError('No workspace folder is open, so there are no files to read.')
     }
     return toolError(
-      `"${requested}" is outside the workspace. Only files inside the open folders can be read.`,
+      `"${requested}" is outside the workspace, and the person declined reading it or it is a folder that is never read (home, credentials, system). Do not read it another way.`,
     )
   }
   throw err

@@ -93,11 +93,15 @@ export type CommandTier =
       reason: string
       /** Set for lines that discard work: asked every time, no "Always allow". */
       neverAlways?: string
+      /** A read (listing, reading, searching) that asks only because this
+       *  path is outside the workspace and the folders allowed for reading:
+       *  "Always allow" offers reading its folder, not the exact line. */
+      outside?: string
       /** The parts of the line that ask, each with the folder it runs in
        *  (after a chain's `cd`). The person's rules are matched against each,
        *  and "Always allow" is offered for each (command-rules.ts). Absent:
        *  the whole line, as one part. */
-      asks?: { part: string; cwd: string }[]
+      asks?: { part: string; cwd: string; outside?: string }[]
     }
 
 const c = (reason: string, neverAlways?: string): CommandTier => (neverAlways ? { tier: 'C', reason, neverAlways } : { tier: 'C', reason })
@@ -214,6 +218,18 @@ function checkPaths(words: readonly string[], kind: PathKind, ctx: CommandContex
   return null
 }
 
+/**
+ * The tier of a read that `problem` (checkPaths over `words`) stopped. When the
+ * trouble is a path outside the workspace, the tier names it, so "Always
+ * allow" can offer reading that folder (command-rules.ts). Saving the exact
+ * line instead filled allowedCommands with one-off `findstr … C:\other\file`
+ * entries that never matched again (2026-12-14 Blueprints chat: about 40).
+ */
+function readRefusal(problem: string, words: readonly string[], ctx: CommandContext): CommandTier {
+  const word = words.find((w) => problem === `"${w}" is outside the workspace`)
+  return word === undefined ? c(problem) : { tier: 'C', reason: problem, outside: path.resolve(ctx.cwd, word) }
+}
+
 // --- Tier A ------------------------------------------------------------------
 
 const LISTING = new Set(['ls', 'dir', 'tree', 'stat', 'file', 'du', 'wc'])
@@ -314,7 +330,7 @@ function searchRule(program: string, args: readonly string[], ctx: CommandContex
     program === 'rg' || args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) && !a.startsWith('--') || a === '--recursive' || /^\/s$/i.test(a))
   const scope = paths.length ? paths : recursive ? ['.'] : []
   const problem = checkPaths(scope, 'content', ctx, recursive)
-  return problem ? c(problem) : { tier: 'A', rule: `search (${program})` }
+  return problem ? readRefusal(problem, scope, ctx) : { tier: 'A', rule: `search (${program})` }
 }
 
 function findRule(args: readonly string[], ctx: CommandContext): CommandTier {
@@ -325,8 +341,9 @@ function findRule(args: readonly string[], ctx: CommandContext): CommandTier {
     if (arg.startsWith('-') || arg === '(' || arg === '!' || arg === ')') break
     roots.push(arg)
   }
-  const problem = checkPaths(roots.length ? roots : ['.'], 'names', ctx)
-  return problem ? c(problem) : { tier: 'A', rule: 'listing (find)' }
+  const scope = roots.length ? roots : ['.']
+  const problem = checkPaths(scope, 'names', ctx)
+  return problem ? readRefusal(problem, scope, ctx) : { tier: 'A', rule: 'listing (find)' }
 }
 
 function tierA(program: string, args: readonly string[], ctx: CommandContext): CommandTier | null {
@@ -340,7 +357,7 @@ function tierA(program: string, args: readonly string[], ctx: CommandContext): C
 
   if (LISTING.has(program)) {
     const problem = checkPaths(positional, 'names', ctx)
-    return problem ? c(problem) : { tier: 'A', rule: `listing (${program})` }
+    return problem ? readRefusal(problem, positional, ctx) : { tier: 'A', rule: `listing (${program})` }
   }
   if (READING.has(program)) {
     if (program === 'tail' && args.some((a) => a === '-f' || a === '-F' || a === '--follow' || a.startsWith('--follow='))) return c('tail -f never ends')
@@ -352,7 +369,7 @@ function tierA(program: string, args: readonly string[], ctx: CommandContext): C
       else if (arg === '-n' || arg === '-c' || arg === '--lines' || arg === '--bytes') i++
     }
     const problem = checkPaths(paths, 'content', ctx)
-    return problem ? c(problem) : { tier: 'A', rule: `reading (${program})` }
+    return problem ? readRefusal(problem, paths, ctx) : { tier: 'A', rule: `reading (${program})` }
   }
   if (COMPARING.has(program)) {
     if (program === 'diff' && deniedFlag(args, ['--output'])) return c('diff --output writes a file')
@@ -700,7 +717,7 @@ function classifyChain(parts: readonly LinePart[], ctx: CommandContext): Command
   let rewritten = false
   let env: Record<string, string> | undefined
   let projectCheck = false
-  const asking: { part: string; cwd: string; reason: string }[] = []
+  const asking: { part: string; cwd: string; reason: string; outside?: string }[] = []
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]!.text
     const moved = cdStep(part, here)
@@ -722,7 +739,7 @@ function classifyChain(parts: readonly LinePart[], ctx: CommandContext): Command
     if (tier.tier === 'C') {
       // A part that discards work: the whole line asks, with no "Always allow".
       if (tier.neverAlways) return { ...tier, reason: `"${part}": ${tier.reason}` }
-      asking.push({ part, cwd: here.cwd, reason: tier.reason })
+      asking.push({ part, cwd: here.cwd, reason: tier.reason, ...(tier.outside ? { outside: tier.outside } : {}) })
       lines.push(part)
       continue
     }
@@ -736,7 +753,7 @@ function classifyChain(parts: readonly LinePart[], ctx: CommandContext): Command
     return {
       tier: 'C',
       reason: asking.map((a) => `"${a.part}": ${a.reason}`).join('; '),
-      asks: asking.map(({ part, cwd }) => ({ part, cwd })),
+      asks: asking.map(({ part, cwd, outside }) => ({ part, cwd, ...(outside ? { outside } : {}) })),
     }
   }
   const result: CommandTier = { tier: projectCheck ? 'B' : 'A', rule: rules.join('; ') || 'changing folder (cd)' }

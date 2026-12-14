@@ -155,6 +155,8 @@ describe('ChatSession — a normal turn', () => {
     assert.equal(completed?.stats?.promptTokens, 7)
     assert.equal(completed?.stats?.finishReason, 'stop')
     assert.equal(h.session.transcript[1]?.streaming, false)
+    // Without tools the turn is one request, saved like a run's.
+    assert.deepEqual(h.session.transcript[1]?.requests, [{ read: 7, cached: 0, out: 20 }])
   })
 
   test('records the model name reported by the stream', async () => {
@@ -592,6 +594,8 @@ describe('ChatSession with tools', () => {
     // And the context meter reads the last request: prompt + cached + reply.
     assert.equal(turn.stats?.contextTokens, 1_020)
     assert.equal(view.conversation.context?.used, 1_020)
+    // Every request that reported its numbers is kept (the first two sent none).
+    assert.deepEqual(turn.requests, [{ read: 100, cached: 900, out: 20 }])
   })
 
   test('a command card carries the end of its output', () => {

@@ -685,6 +685,32 @@ describe('runAgentLoop — long runs', () => {
     assert.ok(!client.requests[0]!.messages.some((m) => String(m.content).includes('[Working state')))
   })
 
+  test('reports every request’s timings, and marks the one sent after a trim', async () => {
+    const timed = (r: StreamResult, i: number): StreamResult => ({ ...r, timings: { prompt_n: 100 + i, cache_n: 1000 * i } })
+    const script = [...Array.from({ length: 6 }, (_, i) => readBig(i)), streamResult({ content: 'read them all' })]
+    const client = scriptedStreamer(script.map(timed))
+    const tracker = new ContextTracker({ props: async () => ({ nCtx: 16_384 }) })
+    const seen: Array<{ read: number | undefined; trimmed: boolean }> = []
+    let trims = 0
+    await runAgentLoop({
+      client,
+      request: baseRequest,
+      tools: registry(),
+      toolContext,
+      context: tracker,
+      handlers: {
+        onContextTrimmed: () => trims++,
+        onRequestTimings: (t, trimmed) => seen.push({ read: t.prompt_n, trimmed }),
+      },
+    })
+
+    assert.deepEqual(seen.map((s) => s.read), [100, 101, 102, 103, 104, 105, 106], 'one report per request, in order')
+    assert.ok(trims > 0, 'a trim happened')
+    // Each trim marks only the request sent right after it.
+    assert.equal(seen.filter((s) => s.trimmed).length, trims)
+    assert.equal(seen[0]!.trimmed, false)
+  })
+
   test('a context-exceeded refusal teaches n_ctx, trims, and retries once', async () => {
     const script = [...Array.from({ length: 4 }, (_, i) => readBig(i)), streamResult({ content: 'done' })]
     const requests: ChatCompletionRequest[] = []

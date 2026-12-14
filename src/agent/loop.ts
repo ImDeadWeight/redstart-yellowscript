@@ -178,6 +178,11 @@ export interface AgentLoopHandlers extends StreamHandlers {
   onDrafting?: (tool: string, chars: number) => void
   /** A line about the run for the turn's timeline (a reply cut off). */
   onNotice?: (text: string) => void
+  /** A request finished, with llama-server's numbers for it: every request,
+   *  a dropped reply that was asked for again included, since each one made
+   *  the server read its prompt. `trimmed`: old messages were edited just
+   *  before it, so the prompt cache could not hold. */
+  onRequestTimings?: (timings: StreamTimings, trimmed: boolean) => void
 }
 
 /** The most tokens one reply may run to. llama-server's default is no limit:
@@ -375,6 +380,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
   const keep = createKeepNudge(options.keepNudges ?? options.tools.names.includes('ys_note'))
   /** Old results have been trimmed in this run: the working state rides along. */
   let trimmed = false
+  /** Messages were edited to fit since the last request was sent. */
+  let editedSinceSent = false
   /** The note owed to the next request (a stagnation recovery). */
   let pendingNote: string | null = null
   /** Stopped as stuck: what the person reads instead of another request. */
@@ -439,7 +446,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
             trimmed = true
             ledger.afterTrim()
           }
-          if (report.stubbed || report.shrunk || report.capped) handlers.onContextTrimmed?.(report)
+          if (report.stubbed || report.shrunk || report.capped) {
+            editedSinceSent = true
+            handlers.onContextTrimmed?.(report)
+          }
         }
         /** A reasoning or argument loop caught while this response streamed
          *  (set in a callback), and the call being written when it ended. */
@@ -521,6 +531,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
               },
               request.signal,
             )
+            .then((result) => {
+              if (result.timings) {
+                handlers.onRequestTimings?.(result.timings, editedSinceSent)
+                editedSinceSent = false
+              }
+              return result
+            })
             .catch((err: unknown) => {
               // Refused before it streamed (too big, say): the retry still owes the note.
               if (!watch.looping) pendingNote ??= note

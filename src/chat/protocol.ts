@@ -74,6 +74,8 @@ export interface ChatMessageView {
    *  starts, so a queued prompt shows in order, greyed, until then. */
   pending?: boolean
   stats?: TurnStats
+  /** Every request this turn made, in order (`stats` is the last one's). */
+  requests?: RequestStats[]
   /** A user message that ran a workflow: the content is the text Nest
    *  composed (what the model reads); this is what the bubble shows. */
   workflow?: { name: string; title: string }
@@ -272,6 +274,26 @@ export interface TurnStats {
   contextTokens?: number
   /** 'stop', 'length', 'tool_calls' … straight from the model. */
   finishReason?: string
+}
+
+/**
+ * One request of a turn, as llama-server counted it. Kept for every request
+ * so a saved transcript shows where the prompt cache held and where the
+ * server had to read the prompt again (docs/PLAN-prompt-cache.md): `read`
+ * near the whole prompt on a request that is not the first is a full re-read.
+ * Short keys: a long run saves a few hundred of these.
+ */
+export interface RequestStats {
+  /** Prompt tokens the server processed: not taken from its cache. */
+  read: number
+  /** Prompt tokens taken from its cache. */
+  cached: number
+  /** Tokens it generated. */
+  out?: number
+  /** Milliseconds spent processing the prompt. */
+  ms?: number
+  /** Old messages were edited to fit the window just before this request. */
+  trimmed?: true
 }
 
 /** One conversation tab. `busy` and `queued` let the strip show a running tab

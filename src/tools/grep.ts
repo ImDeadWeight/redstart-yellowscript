@@ -48,9 +48,9 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
     definition: {
       name: assertWorkspaceToolName('ys_grep'),
       description: degraded
-        ? 'Search workspace files for a LITERAL substring (no regular expressions here). ' +
+        ? 'Search files for a LITERAL substring (no regular expressions here). ' +
           'Matching lines, grouped by file. .gitignore is not applied.'
-        : 'Search workspace files with a regular expression (Rust syntax: no lookaround or ' +
+        : 'Search files with a regular expression (Rust syntax: no lookaround or ' +
           'backreferences). Matching lines, grouped by file. Respects .gitignore.',
       inputSchema: {
         type: 'object',
@@ -63,7 +63,7 @@ export function createGrepTool(ripgrepPath: string | null): Tool {
           },
           path: {
             type: 'string',
-            description: 'Optional directory to search under, or one file to search.',
+            description: 'Optional directory or file to search; may be absolute.',
           },
           glob: {
             type: 'string',

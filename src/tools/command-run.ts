@@ -27,7 +27,8 @@
 // =============================================================================
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { redactUrlCredentials } from './safe-commands.ts'
+import { digestBuildOutput, digestLines } from './build-output.ts'
+import { redactUrlCredentials, splitLine, splitWords, withoutStderrRedirects } from './safe-commands.ts'
 
 /** Default and maximum time a one-shot command may take. */
 export const DEFAULT_TIMEOUT_MS = 120_000
@@ -95,7 +96,7 @@ export function capHeadTail(raw: string, cap = STREAM_CAP_CHARS): string {
 }
 
 /** The result the model reads. */
-export function formatCommandRun(run: CommandRun): string {
+export function formatCommandRun(run: CommandRun, command?: string): string {
   const seconds = (run.durationMs / 1000).toFixed(1)
   let head: string
   if (run.spawnError) head = `Could not start the command: ${run.spawnError}`
@@ -113,6 +114,8 @@ export function formatCommandRun(run: CommandRun): string {
   if (run.id) head += ` · ${run.id}${run.pid ? ` (pid ${run.pid})` : ''}`
 
   const parts = [head]
+  const search = command === undefined ? null : searchFoundNothing(command, run)
+  if (search) parts.push(`No lines matched: ${search} exits 1 when nothing matches. That is an answer, not a failure.`)
   if (run.endedAtPrompt !== undefined) {
     parts.push(
       `It ended on a prompt nobody could answer ("${run.endedAtPrompt}"), so it took the default and most likely did ` +
@@ -122,11 +125,19 @@ export function formatCommandRun(run: CommandRun): string {
     )
   }
   // `git remote -v` and `npm view` can print a token inside a URL.
-  const stdout = redactUrlCredentials(run.stdout.trimEnd())
-  const stderr = redactUrlCredentials(run.stderr.trimEnd())
+  // A build's progress lines left out, its errors first (build-output.ts).
+  const digest = digestBuildOutput(
+    command,
+    redactUrlCredentials(stripAnsi(run.stdout).trimEnd()),
+    redactUrlCredentials(stripAnsi(run.stderr).trimEnd()),
+    search === null && runFailed(run),
+  )
+  parts.push(...digestLines(digest))
+  const stdout = digest.stdout.trim() ? digest.stdout : ''
+  const stderr = digest.stderr.trim() ? digest.stderr : ''
   if (stdout) parts.push(`--- stdout ---\n${capHeadTail(stdout)}`)
   if (stderr) parts.push(`--- stderr ---\n${capHeadTail(stderr)}`)
-  if (!stdout && !stderr && !run.spawnError) parts.push('(no output)')
+  if (!run.stdout.trim() && !run.stderr.trim() && !run.spawnError) parts.push('(no output)')
   // cmd.exe reads `dir .svelte-kit/generated` as the switch /generated; the
   // bare error sent the model through three tries (Crestline, 2026-11-24).
   if (/Invalid switch - /i.test(`${stdout}\n${stderr}`)) {
@@ -162,8 +173,48 @@ function hashImportHint(specifier: string): string {
 }
 
 /** A run failed when it did not start, timed out, or exited non-zero. */
-export function runFailed(run: CommandRun): boolean {
+export function runFailed(run: CommandRun, command?: string): boolean {
+  if (command !== undefined && searchFoundNothing(command, run)) return false
   return !!run.spawnError || run.timedOut || run.waitingForInput !== undefined || run.endedAtPrompt !== undefined || !!run.stopped || run.exitCode !== 0
+}
+
+const SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'findstr'])
+
+/**
+ * The search that found nothing, or null. grep, rg, findstr and git grep exit
+ * 1 when no line matched: an answer, not a failure. It counts only when such a
+ * search set the line's exit code (the last command of the last pipeline, or
+ * of a pipeline before `&&` that could have stopped the chain), it exited 1,
+ * and it wrote nothing to stderr (findstr's "Cannot open" also exits 1) and
+ * had no stderr redirect to hide that. In the 2026-12-14 Blueprints chat 10 of
+ * the 15 commands reported as failed were this, and the model spent turns
+ * explaining them away.
+ */
+export function searchFoundNothing(command: string, run: CommandRun, platform: NodeJS.Platform = process.platform): string | null {
+  if (run.exitCode !== 1 || run.stderr.trim() !== '') return null
+  if (run.spawnError || run.timedOut || run.stopped || run.waitingForInput !== undefined || run.endedAtPrompt !== undefined) return null
+  const parts = splitLine(command, platform)
+  if (!parts) return null
+  // The last part of each pipeline, from the end, while `&&` joins them.
+  const enders: string[] = []
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i]!
+    if (i === parts.length - 1 || parts[i + 1]!.joinedBy !== '|') {
+      if (i < parts.length - 1 && parts[i + 1]!.joinedBy !== '&&') break
+      enders.push(part.text)
+    }
+  }
+  let found: string | null = null
+  for (const text of enders) {
+    if (/(^|\s)2>/.test(text)) return null
+    const words = splitWords(withoutStderrRedirects(text), platform)
+    const program = words?.[0]?.toLowerCase().replace(/\.exe$/, '')
+    if (!program) return null
+    if (SEARCHES.has(program)) found ??= program
+    else if (program === 'git' && words!.includes('grep')) found ??= 'git grep'
+    else return null
+  }
+  return found
 }
 
 /** End a process and everything it started (a shell's children too). */

@@ -167,9 +167,16 @@ export function keepingGuide(options: KeepingOptions = {}): string | null {
 }
 
 /** The system message for a run in `root`, or null with nothing to say. */
-export function buildWorkspaceContext(root: string, fs: ContextFs = nodeContextFs, keeping: Omit<KeepingOptions, 'files'> = {}): string | null {
+export function buildWorkspaceContext(
+  root: string,
+  fs: ContextFs = nodeContextFs,
+  keeping: Omit<KeepingOptions, 'files'> & { readRoots?: readonly string[] } = {},
+): string | null {
+  const { readRoots, ...keepingOptions } = keeping
+  const reading = readingNote(keeping.tools, readRoots)
   const parts: string[] = [
-    `The workspace is ${nodePath.basename(root)} (${root}). Paths you pass to the ys_ tools are relative to it. ${shellNote()}`,
+    `The workspace is ${nodePath.basename(root)} (${root}). Paths you pass to the ys_ tools are relative to it. ` +
+      `${reading ? `${reading} ` : ''}${shellNote()}`,
   ]
 
   // When to look something up instead of reasoning from memory: only with a
@@ -190,12 +197,29 @@ export function buildWorkspaceContext(root: string, fs: ContextFs = nodeContextF
   const notes = notesForContext(fs.readFile(nodePath.join(root, NOTES_FILE)))
   if (notes) parts.push(notes)
 
-  const guide = keepingGuide({ ...keeping, files: keptFiles(root, fs) })
+  const guide = keepingGuide({ ...keepingOptions, files: keptFiles(root, fs) })
   if (guide) parts.push(guide)
 
   const tree = workspaceTree(root, fs)
   if (tree.length > 0) parts.push(`Files (top two levels):\n${tree.join('\n')}`)
   return parts.join('\n\n')
+}
+
+/**
+ * The read tools reach outside the workspace too. Told they took
+ * workspace-relative paths, a model sent to read a sibling repository used
+ * dir, type and findstr instead: 52 of 70 commands in the 2026-12-14
+ * Blueprints chat, each asking, each "Always" saving one exact line.
+ * Null when this run has no read tools.
+ */
+export function readingNote(tools: readonly string[] | undefined, readRoots: readonly string[] = []): string | null {
+  if (tools && !tools.includes('ys_read_file')) return null
+  const allowed = readRoots.length ? ` Folders already allowed for reading: ${readRoots.join(', ')}.` : ''
+  return (
+    'To read, list or search files, also outside the workspace (a reference repository, a sibling project), use ' +
+    'ys_read_file, ys_list_directory, ys_glob and ys_grep with an absolute path, not shell commands: the person is ' +
+    `asked once for a new folder and can allow it for good. Writes stay inside the workspace.${allowed}`
+  )
 }
 
 /**
@@ -223,7 +247,9 @@ export function shellNote(platform: NodeJS.Platform = process.platform, env: Nod
 const FILES_NOTE =
   'Read-only commands and the project\'s test, build and lint scripts run without asking, and so does a line ' +
   'chained with && when each part would; a piped or redirected line asks. To run in a subfolder, pass "cwd" ' +
-  'instead of starting with cd. Change files with the ys_ tools (they keep a checkpoint), not with del, move, copy or mkdir. ' +
+  'instead of starting with cd. Build and check output comes back with its progress lines left out and its errors ' +
+  'listed first, so run the command plainly: do not filter it through findstr or grep. ' +
+  'Change files with the ys_ tools (they keep a checkpoint), not with del, move, copy or mkdir. ' +
   'Commands cannot answer prompts: pass the non-interactive flag (--yes, -y, …); one that waits for input is stopped. ' +
   'Every process you start gets an id (c1 for a command, p1 for a background one) and its pid in the result, and ' +
   'ys_process {"action":"list"} shows them all; do not look for your processes with tasklist, Get-Process or ps, ' +

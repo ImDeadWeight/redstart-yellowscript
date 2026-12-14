@@ -11,6 +11,7 @@ import {
   buildWorkspaceContext,
   keepingGuide,
   keptFiles,
+  readingNote,
   shellNote,
   workspaceTree,
   type ContextFs,
@@ -135,5 +136,21 @@ describe('where to keep things', () => {
     assert.deepEqual(keptFiles(root, fs), ['.yellowscript/docs/design.md', '.yellowscript/research.md'])
     const text = buildWorkspaceContext(root, fs, { tools: all, project: 'Crestline' })!
     assert.match(text, /Yours so far: \.yellowscript\/docs\/design\.md, \.yellowscript\/research\.md\./)
+  })
+})
+
+describe('reading outside the workspace (2026-12-14 Blueprints chat)', () => {
+  test('the read tools are named for it, with the folders already allowed', () => {
+    const text = buildWorkspaceContext(root, tree({ 'a.txt': '' }), { readRoots: ['C:\\ref\\nest'] })!
+    assert.match(text, /also outside the workspace/)
+    assert.match(text, /ys_read_file, ys_list_directory, ys_glob and ys_grep with an absolute path/)
+    assert.match(text, /already allowed for reading: C:\\ref\\nest\./)
+  })
+  test('no folders allowed yet: no list', () => {
+    assert.doesNotMatch(readingNote(undefined)!, /already allowed/)
+  })
+  test('a run without the read tools is not told about them', () => {
+    assert.equal(readingNote(['web_search']), null)
+    assert.doesNotMatch(buildWorkspaceContext(root, tree({ 'a.txt': '' }), { tools: ['web_search'] })!, /ys_list_directory/)
   })
 })

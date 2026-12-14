@@ -304,7 +304,7 @@ export async function runTask(task: BenchTask, options: RunTaskOptions): Promise
         }
         if (pending.background) return startInBackground(processes, pending.command, pending.cwd)
         const run = await runCommandLine({ command: pending.command, cwd: pending.cwd, ...(pending.timeoutMs ? { timeoutMs: pending.timeoutMs } : {}), ...(pending.stdin !== undefined ? { stdin: pending.stdin } : {}), signal: controller.signal })
-        return { text: formatCommandRun(run), isError: runFailed(run), exitCode: run.exitCode }
+        return { text: formatCommandRun(run, pending.command), isError: runFailed(run, pending.command), exitCode: run.exitCode }
       },
     },
     ...(diagnostics ? { diagnosticsAfterWrite: (files: string[]) => diagnostics.afterWrite(files) } : {}),

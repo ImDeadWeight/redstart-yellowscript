@@ -20,6 +20,7 @@ import type { NestClient } from '../nest/client.ts'
 import type { BackgroundProcesses } from '../tools/background-processes.ts'
 import { describeRunning } from '../tools/background-processes.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
+import { usableReadRoots } from '../tools/read-scope.ts'
 import { buildWorkspaceContext } from '../tools/workspace-context.ts'
 import type { PlanStep, StagnationLimits } from './agent-core.ts'
 import type { ContextTracker, FitReport } from './context-budget.ts'
@@ -102,6 +103,7 @@ export function composeSession(setup: AgentSetup, conversationId: string, hooks:
       return buildWorkspaceContext(root, undefined, {
         tools: setup.tools().names,
         project: setup.project()?.name ?? null,
+        readRoots: usableReadRoots(workspace.readRoots()),
       })
     },
     liveState: () => describeRunning(setup.processes.list()),

@@ -28,6 +28,7 @@
 
 import { allowPrefixFor, isCommandAllowed, SHELL_COMPOSITION } from './approval.ts'
 import { classifyCommand, pathChecks, withoutStderrRedirects, type CommandContext } from './safe-commands.ts'
+import { refusedOutside, suggestReadRoot } from './read-scope.ts'
 import type { PendingCommand } from './types.ts'
 
 /** What a rule needs to know about the place a part runs in. */
@@ -302,12 +303,25 @@ export type CommandDecision =
   /** Every part that would ask is allowed by one of the person's rules. */
   | { kind: 'allowed'; rules: string[] }
   /** Ask. `offer`: the rules "Always allow" adds, one per part that asked;
-   *  empty when any part has none, or the line is asked every time. */
-  | { kind: 'ask'; reason: string; neverAlways?: string; offer: string[] }
+   *  `readRoots`: the folders it allows reading (extraReadRoots), for parts
+   *  that only read outside the workspace. Both empty when any part has
+   *  nothing to offer, or the line is asked every time. */
+  | { kind: 'ask'; reason: string; neverAlways?: string; offer: string[]; readRoots?: string[] }
 
 /** The rule context for a command context. */
 export function ruleContext(ctx: CommandContext): RuleContext {
   return { platform: ctx.platform, ...pathChecks(ctx) }
+}
+
+/**
+ * The folder "Always allow" offers for a read outside the workspace: the one
+ * the read tools would (read-scope.ts suggestReadRoot), or null for a path
+ * that is never read from outside (home, credentials, system folders).
+ */
+export function readRootToOffer(outside: string): string | null {
+  if (refusedOutside(outside)) return null
+  const folder = suggestReadRoot(outside)
+  return refusedOutside(folder) ? null : folder
 }
 
 /**
@@ -321,19 +335,28 @@ export function decideCommand(line: string, ctx: CommandContext, allowed: readon
     return { kind: 'safe', rule: tier.rule, ...(tier.run ? { run: tier.run } : {}), ...(tier.env ? { env: tier.env } : {}) }
   }
   if (tier.neverAlways) return { kind: 'ask', reason: tier.reason, neverAlways: tier.neverAlways, offer: [] }
-  const parts = tier.asks ?? [{ part: withoutStderrRedirects(line), cwd: ctx.cwd }]
+  const parts = tier.asks ?? [{ part: withoutStderrRedirects(line), cwd: ctx.cwd, ...(tier.outside ? { outside: tier.outside } : {}) }]
   const used: string[] = []
   const offers: (string | null)[] = []
-  for (const { part, cwd } of parts) {
+  const readRoots: string[] = []
+  for (const { part, cwd, outside } of parts) {
     const here = ruleContext(cwd === ctx.cwd ? ctx : (ctx.at?.(cwd) ?? ctx))
     const rule = allowed.find((r) => ruleAllows(r, part, here))
     if (rule !== undefined) {
       if (!used.includes(rule)) used.push(rule)
+      continue
+    }
+    // A read outside the workspace: offer its folder, which also lets the
+    // read tools in, rather than a line that will never be written again.
+    const folder = outside === undefined ? null : readRootToOffer(outside)
+    if (folder !== null) {
+      if (!readRoots.includes(folder)) readRoots.push(folder)
     } else offers.push(ruleToOffer(part, here))
   }
-  if (offers.length === 0) return { kind: 'allowed', rules: used }
-  const offer = offers.includes(null) ? [] : [...new Set(offers as string[])]
-  return { kind: 'ask', reason: tier.reason, offer }
+  if (offers.length === 0 && readRoots.length === 0) return { kind: 'allowed', rules: used }
+  if (offers.includes(null)) return { kind: 'ask', reason: tier.reason, offer: [] }
+  const offer = [...new Set(offers as string[])]
+  return { kind: 'ask', reason: tier.reason, offer, ...(readRoots.length ? { readRoots } : {}) }
 }
 
 /**
@@ -356,7 +379,8 @@ export function decisionFor(
   return { kind: 'ask', reason: 'not on a list', offer: prefix ? [prefix] : [] }
 }
 
-/** The "Always allow" button's label for these rules, or null for none. */
-export function alwaysLabel(offer: readonly string[]): string | null {
-  return offer.length ? `Always allow ${offer.map(ruleLabel).join(' and ')}` : null
+/** The "Always allow" button's label for these rules and folders, or null for none. */
+export function alwaysLabel(offer: readonly string[], readRoots: readonly string[] = []): string | null {
+  const items = [...readRoots.map((folder) => `reading ${folder}`), ...offer.map(ruleLabel)]
+  return items.length ? `Always allow ${items.join(' and ')}` : null
 }

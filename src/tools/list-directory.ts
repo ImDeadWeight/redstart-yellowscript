@@ -29,14 +29,14 @@ export const listDirectoryTool: Tool = {
   definition: {
     name: assertWorkspaceToolName('ys_list_directory'),
     description:
-      'List one workspace directory: folders first (trailing /), files with their size. ' +
+      'List one directory: folders first (trailing /), files with their size. ' +
       'Not recursive; use ys_glob across a tree.',
     inputSchema: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
-          description: 'Workspace-relative directory; omit for the root.',
+          description: 'Workspace-relative directory, absolute outside it; omit for the root.',
         },
       },
       required: [],
@@ -59,7 +59,7 @@ export const listDirectoryTool: Tool = {
           return toolError('No workspace folder is open, so there is nothing to list.')
         }
         return toolError(
-          `"${requested}" is outside the workspace. Only the open folders can be listed.`,
+          `"${requested}" is outside the workspace, and the person declined reading it or it is a folder that is never read (home, credentials, system). Do not read it another way.`,
         )
       }
       throw err

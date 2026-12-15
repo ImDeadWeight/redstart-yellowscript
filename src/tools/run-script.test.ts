@@ -29,7 +29,7 @@ describe('ys_run_script plans', () => {
     assert.equal(pending.stdin, code)
     assert.equal(pending.script, 'python')
     assert.equal(pending.cwd, work)
-    assert.match(result.content, /python script \(2 lines, awaits your approval\)/)
+    assert.match(result.content, /python script \(2 lines\).*will NOT run until you approve/)
   })
 
   it('the command line per language and platform', () => {

@@ -44,6 +44,10 @@ export function findBrowser(candidates = browserCandidates()): string | null {
   return candidates.find((p) => fs.existsSync(p)) ?? null
 }
 
+/** How long one CDP call may go unanswered. A browser or app window that
+ *  hangs would otherwise hold ys_check_page (and the turn) forever. */
+export const SEND_TIMEOUT_MS = 30_000
+
 /** A minimal CDP client over one browser WebSocket, flat sessions. */
 export class Cdp {
   private nextId = 1
@@ -65,6 +69,11 @@ export class Cdp {
         for (const l of this.listeners) l(msg.method, msg.params, msg.sessionId)
       }
     })
+    // The browser went away: nothing pending will be answered.
+    ws.addEventListener('close', () => {
+      for (const p of this.pending.values()) p.reject(new Error('the browser closed the DevTools connection'))
+      this.pending.clear()
+    })
   }
 
   static connect(url: string): Promise<Cdp> {
@@ -75,11 +84,24 @@ export class Cdp {
     })
   }
 
-  send(method: string, params: object = {}, sessionId?: string): Promise<any> {
+  send(method: string, params: object = {}, sessionId?: string, timeoutMs = SEND_TIMEOUT_MS): Promise<any> {
     const id = this.nextId++
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`the browser did not answer ${method} within ${timeoutMs / 1000}s`))
+      }, timeoutMs)
+      const done = <T>(fn: (v: T) => void) => (v: T) => {
+        clearTimeout(timer)
+        fn(v)
+      }
+      this.pending.set(id, { resolve: done(resolve), reject: done(reject) })
+      try {
+        this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+      } catch (err) {
+        this.pending.delete(id)
+        done(reject)(err instanceof Error ? err : new Error(String(err)))
+      }
     })
   }
 

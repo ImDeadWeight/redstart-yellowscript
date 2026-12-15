@@ -23,6 +23,7 @@ import { alwaysLabel, decisionFor, ruleLabel, type CommandDecision } from '../to
 import { formatCommandRun, runFailed, stripAnsi } from '../tools/command-run.ts'
 import { endsProcesses } from '../tools/safe-commands.ts'
 import { widerReadRoot } from '../tools/read-scope.ts'
+import { runScriptSandboxed, type SandboxRun } from '../tools/script-sandbox.ts'
 import type { PendingCommand } from '../tools/types.ts'
 import type { CommandOutcome } from '../agent/loop.ts'
 import type { AskApproval } from '../chat/approvals.ts'
@@ -57,6 +58,35 @@ export interface CommandGateDeps {
   /** "Always allow reading <folder>": add it to extraReadRoots, the folders
    *  the read tools and read-only commands may read. */
   allowReadRoot: (folder: string) => Promise<void>
+  /** Node scripts run sandboxed first, unasked (script-sandbox.ts). Absent:
+   *  every script asks. */
+  scriptSandbox?: {
+    enabled: () => boolean
+    /** What profile "files" may read: the workspace and extraReadRoots. */
+    readRoots: () => string[]
+  }
+}
+
+/**
+ * Run a Node script in the sandbox. Null when it was not tried (off, Python,
+ * a secret named, a path that cannot be quoted) or the sandbox refused what
+ * it did: then the gate asks, as for any script, and says why.
+ */
+function runSandboxed(
+  deps: CommandGateDeps,
+  pending: PendingCommand,
+  signal: AbortSignal | undefined,
+): Promise<SandboxRun> {
+  const sandbox = deps.scriptSandbox
+  if (!sandbox?.enabled()) return Promise.resolve(null)
+  return runScriptSandboxed({
+    pending,
+    processes: deps.processes,
+    readRoots: sandbox.readRoots(),
+    log: { line: (t) => deps.channel.appendLine(t), chunk: (t) => deps.channel.append(stripAnsi(t)) },
+    ...(deps.conversationId ? { chat: deps.conversationId } : {}),
+    ...(signal ? { signal } : {}),
+  })
 }
 
 
@@ -66,6 +96,11 @@ export interface CommandGateDeps {
  */
 export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand) => Promise<CommandOutcome | null> {
   return async (pending: PendingCommand, signal?: AbortSignal): Promise<CommandOutcome | null> => {
+    // A Node script runs sandboxed first; it asks only when it needs more.
+    const sandboxed = await runSandboxed(deps, pending, signal)
+    if (sandboxed && 'outcome' in sandboxed) return sandboxed.outcome
+    const sandboxNote = sandboxed ? `It was tried in the sandbox (${sandboxed.refused}). Run it with full access?\n\n` : ''
+
     // Safe (tier A/B), allowed by the person's rules part by part, or ask.
     // A ys_run_script script always asks (decisionFor).
     const decision = decisionFor(pending, allowedCommands(), deps.decide)
@@ -83,7 +118,7 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
         title: script ? `Run a ${script === 'node' ? 'Node' : 'Python'} script` : pending.background ? 'Start a command in the background' : 'Run a command',
         subject: pending.command,
         detail: script
-          ? `${where}\n\n${pending.stdin ?? ''}`
+          ? `${sandboxNote}${where}\n\n${pending.stdin ?? ''}`
           : where +
             (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : '') +
             (pending.debugPort ? `, with its web view's DevTools open on 127.0.0.1:${pending.debugPort}` : ''),

@@ -20,6 +20,13 @@
 // workspace. It is a read-only check of the user's own work, not a web browser
 // for the model, so there is nothing to approve and nothing it can reach out to.
 //
+// A RUNNING APP (target "app:9222"): a desktop app's web view (Tauri on WebView2,
+// started by ys_process start with "debug_port") is checked in place: the real
+// window, the real bridge and backend, which a headless load of its dev URL
+// cannot reach. Only a DevTools port on 127.0.0.1, and only pages served from
+// this machine (isLocalPage): the port may be the person's own browser, whose
+// other tabs are never shown. Nothing is navigated or closed.
+//
 // No `vscode` import.
 // =============================================================================
 
@@ -50,27 +57,37 @@ export function createCheckPageTool(deps: CheckPageDeps): Tool {
       inputSchema: {
         type: 'object',
         properties: {
-          target: { type: 'string', description: 'http://localhost:… URL, or a workspace .html path.' },
+          target: { type: 'string', description: 'http://localhost:… URL, a workspace .html path, or "app:9222": a running app (ys_process debug_port).' },
           wait_s: { type: 'number', description: "Seconds to run after load, so a game loop's errors show (default 2, max 15)." },
           steps: {
             type: 'array',
-            description: 'One action each: key (+hold_ms), click (selector or [x, y]), type (+into), wait_ms, wait_for, screenshot, inspect.',
+            description: 'One action each: key (+hold_ms), click (selector or [x, y]), type (+into), wait_ms, wait_for, screenshot, inspect, reload.',
             items: { type: 'object' },
           },
           eval: { type: 'string', description: 'A JS expression; its JSON value is reported.' },
           viewport: { type: 'string', description: 'e.g. "390x844".' },
         },
-        required: ['target'],
         additionalProperties: false,
       },
     },
     async execute(args: unknown, context: ToolContext): Promise<ToolResult> {
-      const target = stringArg(args, 'target')
-      if (!target) return toolError('ys_check_page requires a "target": a localhost URL or a workspace HTML file.')
-      const resolved = resolveTarget(target, context.workspaceRoots)
+      const target = stringArg(args, 'target')?.trim()
+      if (!target) return toolError('ys_check_page requires a "target": a localhost URL, a workspace HTML file, or "app:<port>".')
+      // "app:9222" or "app:9222 board": a running app's DevTools port, and
+      // optionally text its page's URL or title contains.
+      const app = /^app:\s*(\S+)(?:\s+(.+))?$/i.exec(target)
+      const port = app ? Number(app[1]) : null
+      const match = app?.[2]?.trim()
+      if (port !== null && !(Number.isInteger(port) && port > 0 && port < 65536)) {
+        return toolError('"app:" takes a DevTools port on 127.0.0.1, e.g. "app:9222".')
+      }
+      if (port !== null && (args as { viewport?: unknown }).viewport !== undefined) {
+        return toolError('"viewport" cannot be used with a running app: it would resize its window.')
+      }
+      const resolved = port !== null ? { url: `127.0.0.1:${port}` } : resolveTarget(target, context.workspaceRoots)
       if ('error' in resolved) return toolError(resolved.error)
-      const browser = deps.browser()
-      if (!browser) {
+      const browser = port !== null ? '' : deps.browser()
+      if (browser === null) {
         return toolError(
           'No Chrome, Edge or Chromium was found on this machine, so the page cannot be checked. ' +
             'Set the YELLOWSCRIPT_BROWSER environment variable to a browser executable.',
@@ -88,6 +105,9 @@ export function createCheckPageTool(deps: CheckPageDeps): Tool {
         check = await checkPage({
           url: resolved.url,
           browser,
+          ...(port !== null
+            ? { attach: { port, roots: context.workspaceRoots, ...(match ? { match } : {}) } }
+            : {}),
           ...(Number.isFinite(waitS) ? { waitMs: waitS * 1000 } : {}),
           ...(parsed.steps.length ? { steps: parsed.steps } : {}),
           ...(expression ? { evaluate: expression } : {}),
@@ -116,7 +136,7 @@ export function createCheckPageTool(deps: CheckPageDeps): Tool {
       const result = toolOk(formatPageCheck(check, saved), `ys_check_page — ${failedStep ? 'a step failed' : problems.length ? 'problems found' : 'no errors'}`)
       result.effect = {
         kind: 'check',
-        target: resolved.url,
+        target: check.url,
         problems: problems.length + (check.loaded ? 0 : 1) + (failedStep ? 1 : 0),
         first: !check.loaded ? 'did not finish loading' : failedStep ? `step ${failedStep.step} failed: ${failedStep.error}` : (problems[0]?.text.split('\n')[0]!.slice(0, 160) ?? null),
       }

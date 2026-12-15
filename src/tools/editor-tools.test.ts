@@ -45,6 +45,31 @@ describe('ys_diagnostics', () => {
     assert.deepEqual(tool.definition.inputSchema.required, [])
   })
 
+  test('lets the panel catch up first, for the scope asked about, and reads after', async () => {
+    const order: string[] = []
+    let records: DiagnosticRecord[] = []
+    const tool = createDiagnosticsTool(
+      () => {
+        order.push('read')
+        return records
+      },
+      async (scope) => {
+        order.push(`settle ${scope === null ? 'workspace' : path.relative(work, scope)}`)
+        records = [problem({ message: 'arrived late' })]
+      },
+    )
+    const result = await tool.execute({ path: 'src/a.ts' }, ctx)
+    assert.deepEqual(order, [`settle ${path.join('src', 'a.ts')}`, 'read'])
+    assert.match(result.content, /arrived late/)
+    await tool.execute({}, ctx)
+    assert.equal(order[2], 'settle workspace')
+    // A settle that fails is no reason not to report.
+    const failing = createDiagnosticsTool(() => [problem()], async () => {
+      throw new Error('no editor')
+    })
+    assert.match((await failing.execute({}, ctx)).content, /boom/)
+  })
+
   test('reports a clean workspace without calling it an error', async () => {
     const result = await toolFor([]).execute({}, ctx)
     assert.equal(result.isError, false)

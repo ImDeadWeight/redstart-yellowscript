@@ -18,7 +18,7 @@ import type { HostMessage } from '../chat/protocol.ts'
 import { ChatSession } from '../chat/session.ts'
 import type { NestClient } from '../nest/client.ts'
 import type { BackgroundProcesses } from '../tools/background-processes.ts'
-import { describeRunning } from '../tools/background-processes.ts'
+import { describeRunning, processReadFreshness } from '../tools/background-processes.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
 import { usableReadRoots } from '../tools/read-scope.ts'
 import { buildWorkspaceContext } from '../tools/workspace-context.ts'
@@ -56,7 +56,7 @@ export interface AgentSetup {
   /** The Nest project requests are for, named in the workspace message. */
   project(): { id: string; name: string } | null
   /** What is running, told to the model on each request. */
-  processes: Pick<BackgroundProcesses, 'list'>
+  processes: Pick<BackgroundProcesses, 'list' | 'outputMark'>
   gates: AgentGates
   /** After an applied write: the problems now in those files. Absent: none are reported. */
   diagnosticsAfterWrite?: (files: string[]) => Promise<string | null>
@@ -107,6 +107,7 @@ export function composeSession(setup: AgentSetup, conversationId: string, hooks:
       })
     },
     liveState: () => describeRunning(setup.processes.list()),
+    callFreshness: (name, args) => processReadFreshness(setup.processes, name, args),
     maxTurns: () => setup.maxTurns(),
     ...(setup.stagnation ? { stagnation: setup.stagnation } : {}),
     ...(hooks.onAgentResult ? { onAgentResult: hooks.onAgentResult } : {}),
@@ -125,21 +126,24 @@ export function composeSession(setup: AgentSetup, conversationId: string, hooks:
       readRoots: workspace.readRoots(),
       askRead: async (request) => {
         const outside = request.outsideFolder
+        const wider = outside ? request.widerFolder : undefined
         const choice = await ask({
           kind: 'tool',
           title: outside ? 'Read outside the workspace' : 'Read a file that may hold secrets',
           subject: request.label,
           detail: outside
-            ? `It is outside the workspace. Reading only; nothing there is ever written. "Always" allows reading ${outside}.`
+            ? `It is outside the workspace. Reading only; nothing there is ever written. "Always" allows reading everything in that folder and the folders inside it.`
             : `${request.reason}. What it says goes to the model and is saved with this chat.`,
           options: [
             { id: 'read', label: 'Allow this time', kind: 'allow' },
-            ...(outside ? [{ id: 'always', label: 'Always for this folder', kind: 'always' as const }] : []),
+            ...(outside ? [{ id: 'always', label: `Always for ${outside}`, kind: 'always' as const }] : []),
+            ...(wider ? [{ id: 'always-wider', label: `Always for ${wider}`, kind: 'always' as const }] : []),
             { id: 'deny', label: 'Deny', kind: 'deny' },
           ],
         })
         if (choice === 'always' && outside) await workspace.allowReadRoot(outside)
-        return choice === 'read' || choice === 'always'
+        if (choice === 'always-wider' && wider) await workspace.allowReadRoot(wider)
+        return choice === 'read' || choice === 'always' || choice === 'always-wider'
       },
     }),
     approveChange: (pending) => {

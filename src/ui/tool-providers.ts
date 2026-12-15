@@ -230,6 +230,55 @@ export async function diagnosticsAfterWrite(files: string[]): Promise<string | n
   return formatWriteDiagnostics(diagnosticsProvider(), files, workspaceRoots())
 }
 
+/**
+ * Before ys_diagnostics reads the Problems panel: let it catch up. The panel
+ * trails an edit by a moment, so a read right after one could report the
+ * file as it was ("Diagnostics lag", Qwen in Redstart-Blueprints, 2026-12-15).
+ *
+ * - A file the editor does not have open is opened first (a language server
+ *   only reports on open documents, so it read as clean), then this waits
+ *   for its report, as after a write.
+ * - Otherwise (an open file, a folder, the workspace) it waits until no
+ *   report has changed for DIAGNOSTICS_SETTLE_MS: at once when nothing is
+ *   being checked, longer while a language server is still working.
+ *
+ * At most DIAGNOSTICS_WAIT_MS either way.
+ */
+export async function settleDiagnostics(scope: string | null): Promise<void> {
+  let file: vscode.Uri | null = null
+  if (scope !== null) {
+    try {
+      if ((await vscode.workspace.fs.stat(vscode.Uri.file(scope))).type & vscode.FileType.File) file = vscode.Uri.file(scope)
+    } catch {
+      return
+    }
+  }
+  const closed = file !== null && !vscode.workspace.textDocuments.some((d) => d.uri.toString() === file!.toString())
+  if (closed) {
+    await diagnosticsAfterWrite([file!.fsPath])
+    return
+  }
+  const prefix = scope === null ? null : vscode.Uri.file(scope).toString().toLowerCase()
+  let settle: ReturnType<typeof setTimeout> | undefined
+  let limit: ReturnType<typeof setTimeout> | undefined
+  let sub: vscode.Disposable | undefined
+  try {
+    await new Promise<void>((resolve) => {
+      limit = setTimeout(resolve, DIAGNOSTICS_WAIT_MS)
+      settle = setTimeout(resolve, DIAGNOSTICS_SETTLE_MS)
+      sub = vscode.languages.onDidChangeDiagnostics((event) => {
+        if (prefix !== null && !event.uris.some((u) => u.toString().toLowerCase().startsWith(prefix))) return
+        clearTimeout(settle)
+        settle = setTimeout(resolve, DIAGNOSTICS_SETTLE_MS)
+      })
+    })
+  } finally {
+    clearTimeout(limit)
+    clearTimeout(settle)
+    sub?.dispose()
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Symbols: VS Code's document, workspace and reference providers.
 // ---------------------------------------------------------------------------

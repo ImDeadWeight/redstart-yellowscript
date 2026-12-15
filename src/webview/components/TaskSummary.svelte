@@ -6,11 +6,20 @@
   // task would also undo every later change to the same files.
   import type { TaskSummaryView } from '../../chat/run-log.ts'
   import { post } from '../host.ts'
+  import { view } from '../store.svelte.ts'
   import Icon from './Icon.svelte'
 
   let { turnId, summary, canRevert }: { turnId: string; summary: TaskSummaryView; canRevert: boolean } = $props()
 
   const fileCount = $derived(summary.files.length + summary.moves.length)
+  // Live: which of the processes this task started still run (a dev server
+  // left behind is the next task's port fight), each with a Stop.
+  // By id AND command: ids start over at p1 after a window reload, and an
+  // old card must not offer to stop a different process.
+  const runningIds = $derived(
+    new Set(view.current.running.filter((p) => summary.processes.some((s) => s.id === p.id && s.command === p.command)).map((p) => p.id)),
+  )
+  const stillRunning = $derived(summary.processes.filter((p) => runningIds.has(p.id)).length)
 </script>
 
 <section class="summary" aria-label="What this task changed">
@@ -59,15 +68,19 @@
   {/if}
   {#if summary.processes.length}
     <div class="group">
-      <span class="heading"><Icon name="server" size={12} />Started</span>
+      <span class="heading"><Icon name="server" size={12} />Started{stillRunning ? ` · ${stillRunning} still running` : ''}</span>
       <ul>
         {#each summary.processes as proc (proc.id)}
           <li>
             <code>{proc.id} {proc.command}</code>
             {#if proc.exited !== undefined}
               <span class="tag failed">exited {proc.exited}</span>
-            {:else if proc.url}
-              <span class="tag">{proc.url}</span>
+            {:else if runningIds.has(proc.id)}
+              {#if proc.url}<span class="tag">{proc.url}</span>{/if}
+              <span class="tag running">running</span>
+              <button type="button" class="link stop" title="Stop it and everything it started" onclick={() => post({ type: 'stopProcess', id: proc.id })}>Stop</button>
+            {:else}
+              <span class="tag">ended</span>
             {/if}
           </li>
         {/each}
@@ -114,6 +127,8 @@
   .tag { flex: none; font-size: 0.85em; opacity: 0.7; }
   .tag.created { color: var(--vscode-gitDecoration-addedResourceForeground); opacity: 1; }
   .tag.deleted, .tag.failed { color: var(--vscode-errorForeground); opacity: 1; }
+  .tag.running { color: var(--vscode-gitDecoration-addedResourceForeground); opacity: 1; }
+  .link.stop { flex: none; font-size: 0.85em; }
   .muted { opacity: 0.7; }
   .actions { display: flex; }
   .revert {

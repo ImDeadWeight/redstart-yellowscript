@@ -103,6 +103,9 @@ export interface SessionDeps {
   /** Stagnation thresholds for each run (agent-core STAGNATION_LIMITS);
    *  STAGNATION_OFF keeps only the exact-repeat guard. Absent: the defaults. */
   stagnation?: () => Partial<StagnationLimits> | undefined
+  /** What a read's answer depends on besides its arguments (agent/loop.ts
+   *  AgentLoopOptions.callFreshness). */
+  callFreshness?: (name: string, args: string) => string | null
   /** A system message about the workspace (its instructions, its files),
    *  sent first on every request that carries tools. */
   workspaceContext?: () => string | null
@@ -598,6 +601,7 @@ export class ChatSession {
             diagnosticsAfterWrite: this.deps.diagnosticsAfterWrite,
             ...(this.deps.maxTurns ? { maxIterations: this.deps.maxTurns() } : {}),
             stagnation: this.deps.stagnation?.(),
+            ...(this.deps.callFreshness ? { callFreshness: this.deps.callFreshness } : {}),
             steering: { take: () => this.takeSteers(turn) },
             handlers: {
               ...handlers,

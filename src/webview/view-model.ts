@@ -21,6 +21,7 @@ import {
   type HostMessage,
   type PageName,
   type ProjectView,
+  type RunningProcessView,
   type SessionSnapshot,
   type WorkflowView,
 } from '../chat/protocol.ts'
@@ -74,6 +75,8 @@ export interface ViewState {
   inbox: AttachmentView[]
   /** Text the host handed back to the composer (queued messages Stop did not send), not yet taken. */
   composerText: string | null
+  /** Background processes still running (all chats), for the task cards. */
+  running: RunningProcessView[]
 }
 
 export function initialViewState(): ViewState {
@@ -94,6 +97,7 @@ export function initialViewState(): ViewState {
     fileMatches: null,
     inbox: [],
     composerText: null,
+    running: [],
   }
 }
 
@@ -299,6 +303,9 @@ export function applyHostMessage(state: ViewState, message: HostMessage): ViewSt
 
     case 'showPage':
       return { ...state, page: message.page, history: { ...state.history, open: false } }
+
+    case 'processes':
+      return { ...state, running: [...message.running] }
   }
 }
 

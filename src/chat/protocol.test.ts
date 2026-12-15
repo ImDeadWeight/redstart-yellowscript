@@ -65,3 +65,12 @@ test('a tab label is at most 25 characters, the ellipsis included', () => {
   assert.ok(long.endsWith('…'))
   assert.equal(tabLabel('   '), 'New chat')
 })
+
+describe('stopProcess', () => {
+  test('only a background process id (p1) crosses', () => {
+    assert.deepEqual(parseWebviewMessage({ type: 'stopProcess', id: 'p3' }), { type: 'stopProcess', id: 'p3' })
+    assert.equal(parseWebviewMessage({ type: 'stopProcess', id: '1234' }), null, 'never an OS pid')
+    assert.equal(parseWebviewMessage({ type: 'stopProcess', id: 'c1' }), null)
+    assert.equal(parseWebviewMessage({ type: 'stopProcess' }), null)
+  })
+})

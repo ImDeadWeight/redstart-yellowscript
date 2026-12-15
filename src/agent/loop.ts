@@ -281,6 +281,12 @@ export interface AgentLoopOptions {
   /** Stagnation thresholds (agent-core STAGNATION_LIMITS). STAGNATION_OFF
    *  leaves only the exact-repeat guard. */
   stagnation?: Partial<StagnationLimits> | undefined
+  /** What a read's answer depends on besides its arguments, or null. Joined to
+   *  the call's signature for the repeat guard, so a read whose answer has
+   *  changed is not "the same call": polling a dev server's output
+   *  ({"action":"output","id":"p1"}) while it prints was refused as a repeat
+   *  on the fourth read. */
+  callFreshness?: ((name: string, args: string) => string | null) | undefined
   /** Remind the model to ys_note what a recovery taught it (keep-nudge.ts).
    *  Default: on when ys_note is offered. */
   keepNudges?: boolean | undefined
@@ -657,7 +663,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
         const toolCall = call as ToolCall
         handlers.onToolCall?.(toolCall, recovered)
         roundOpen = true
-        const info = callInfo(call.function.name, call.function.arguments)
+        const info = callInfo(call.function.name, call.function.arguments, options.callFreshness?.(call.function.name, call.function.arguments) ?? null)
         const refused = monitor.check(info)
         let resultForModel: ToolResult
         let outcome: CallOutcome
@@ -753,8 +759,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentResu
 export { HARNESS_NOTE_HEADER } from './note-ledger.ts'
 
 /** What the stagnation monitor and the working state need to know of a call. */
-export function callInfo(name: string, args: string): CallInfo {
-  return { name, args, kind: callKind(name, args), signature: callSignature(name, args) }
+export function callInfo(name: string, args: string, freshness: string | null = null): CallInfo {
+  const signature = callSignature(name, args)
+  return { name, args, kind: callKind(name, args), signature: freshness ? `${signature}\u0000${freshness}` : signature }
 }
 
 /** What kind of evidence a call gathers, or what it changes. */

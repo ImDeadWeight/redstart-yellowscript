@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { refusedOutside, resolveReadPath, suggestReadRoot, usableReadRoots, type Environment } from './read-scope.ts'
+import { refusedOutside, resolveReadPath, suggestReadRoot, usableReadRoots, widerReadRoot, withReadRoot, type Environment } from './read-scope.ts'
 import type { ReadRequest } from './types.ts'
 
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-scope-')))
@@ -50,6 +50,33 @@ describe('suggestReadRoot', () => {
     const loose = path.join(home, 'notes')
     fs.mkdirSync(loose, { recursive: true })
     assert.equal(suggestReadRoot(path.join(loose, 'a.md'), environment), loose)
+  })
+})
+
+describe('a monorepo: the repository, then the folder of repositories (2026-12-15)', () => {
+  const repo = path.join(base, 'work', 'mono')
+  const nested = path.join(repo, 'redstart-nest', 'daemon', 'gateway')
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+  fs.mkdirSync(nested, { recursive: true })
+  fs.writeFileSync(path.join(repo, 'redstart-nest', 'package.json'), '{}')
+  fs.writeFileSync(path.join(nested, 'routes.mjs'), '')
+
+  test('offers the repository (.git), not the package nearest the file', () => {
+    assert.equal(suggestReadRoot(path.join(nested, 'routes.mjs'), environment), repo)
+  })
+
+  test('the wider choice is the folder holding the repositories, never home or above', () => {
+    assert.equal(widerReadRoot(repo, environment), path.join(base, 'work'))
+    assert.equal(widerReadRoot(path.join(home, 'code'), environment), null, 'its parent is home')
+    assert.equal(widerReadRoot(path.parse(base).root, environment), null)
+  })
+
+  test('allowing a folder drops the ones inside it, and keeps the rest', () => {
+    const others = path.join(base, 'elsewhere')
+    const roots = [path.join(repo, 'chat-ui'), path.join(repo, 'redstart-nest'), others]
+    assert.deepEqual(withReadRoot(roots, repo), [others, repo])
+    assert.deepEqual(withReadRoot([repo], repo), [repo], 'no duplicate')
+    assert.deepEqual(withReadRoot([repo], path.join(repo, 'chat-ui')), [repo, path.join(repo, 'chat-ui')], 'a narrower one is only added')
   })
 })
 

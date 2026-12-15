@@ -56,20 +56,51 @@ export function refusedOutside(absolutePath: string, environment: Environment = 
 }
 
 /**
- * The folder to offer "Always for this folder" on: the nearest project root
- * above the file (a folder with .git or package.json), else its own folder;
- * never home or above it.
+ * The folder to offer "Always for this folder" on: the repository the file
+ * is in (the outermost folder with .git above it), else the nearest project
+ * (a folder with package.json), else its own folder; never home or above it.
+ *
+ * The repository, not the nearest package.json: in a monorepo
+ * (redstart-project, with chat-ui, redstart-nest and redstart-twig/desktop
+ * each a package) the nearest package was offered, so each sub-project asked
+ * again, and the person allowed four folders before the one they meant
+ * (Redstart-Blueprints settings, 2026-12-15).
  */
 export function suggestReadRoot(absolutePath: string, environment: Environment = here(), exists = fs.existsSync): string {
   const own = exists(absolutePath) && fs.statSync(absolutePath).isDirectory() ? absolutePath : path.dirname(absolutePath)
   let dir = own
+  let project: string | null = null
+  let repository: string | null = null
   for (;;) {
-    if (refusedOutside(dir, environment)) return own
-    if (exists(path.join(dir, '.git')) || exists(path.join(dir, 'package.json'))) return dir
+    if (refusedOutside(dir, environment)) break
+    if (exists(path.join(dir, '.git'))) repository = dir
+    else if (project === null && exists(path.join(dir, 'package.json'))) project = dir
     const parent = path.dirname(dir)
-    if (parent === dir) return own
+    if (parent === dir) break
     dir = parent
   }
+  return repository ?? project ?? own
+}
+
+/**
+ * The folder one up from `folder`, for "Always for <wider>": every repository
+ * side by side (C:\github-projects for redstart-project), so sibling repos
+ * stop asking one by one. Null where that is home, above it, a folder that is
+ * never read, or the top of the drive.
+ */
+export function widerReadRoot(folder: string, environment: Environment = here()): string | null {
+  const parent = path.dirname(folder)
+  if (parent === folder || path.dirname(parent) === parent) return null
+  return refusedOutside(parent, environment) ? null : parent
+}
+
+/**
+ * The extra read roots with `added` in, and every root inside it dropped:
+ * allowing redstart-project leaves no redstart-project\chat-ui beside it.
+ */
+export function withReadRoot(roots: readonly string[], added: string): string[] {
+  const kept = roots.filter((r) => !same(r, added) && !within(added, r))
+  return [...kept, added]
 }
 
 /** The extra roots that are still allowed (a setting can hold anything). */
@@ -106,7 +137,14 @@ export async function resolveReadPath(context: ToolContext, requested: string, e
 
   if (context.askRead) {
     const folder = suggestReadRoot(absolute, environment)
-    const allowed = await context.askRead({ absolutePath: absolute, label: absolute, reason: 'it is outside the workspace', outsideFolder: folder })
+    const wider = widerReadRoot(folder, environment)
+    const allowed = await context.askRead({
+      absolutePath: absolute,
+      label: absolute,
+      reason: 'it is outside the workspace',
+      outsideFolder: folder,
+      ...(wider ? { widerFolder: wider } : {}),
+    })
     if (allowed) return absolute
   }
   throw new PathScopeError('escapes-workspace', `Path escapes the workspace: ${requested}`)

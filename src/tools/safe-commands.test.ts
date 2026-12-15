@@ -367,6 +367,12 @@ test("tasklist lists this machine's processes unasked; another machine's asks", 
   assert.equal(tier('tasklist /S server01', { platform: 'win32' }), 'C')
 })
 
+test('netstat finds who holds a port unasked; an interval (it never ends) asks', () => {
+  assert.equal(tier('netstat -ano | findstr :5175', { platform: 'win32' }), 'A')
+  assert.equal(tier('netstat -an -p TCP', { platform: 'win32' }), 'A')
+  assert.equal(tier('netstat -ano 5', { platform: 'win32' }), 'C')
+})
+
 describe('stderr redirects change nothing about a line (2026-11-24)', () => {
   test('2>&1, 2>nul, 2>/dev/null and 2>$null are dropped outside quotes', () => {
     assert.equal(withoutStderrRedirects('npx vitest run 2>&1'), 'npx vitest run')

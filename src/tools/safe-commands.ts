@@ -389,6 +389,9 @@ function tierA(program: string, args: readonly string[], ctx: CommandContext): C
   if (program === 'echo') return { tier: 'A', rule: 'echo' }
   // What is running, on this machine only (/s, /u and /p reach another).
   if (program === 'tasklist' && !args.some((x) => /^\/(s|u|p)$/i.test(x))) return { tier: 'A', rule: 'listing processes (tasklist)' }
+  // Which process holds a port (a dev server that will not start). A bare
+  // number is an interval: it would repeat until killed.
+  if (program === 'netstat' && !args.some((x) => /^\d+$/.test(x))) return { tier: 'A', rule: 'listing ports (netstat)' }
   if ((program === 'where' || program === 'which') && positional.length > 0 && positional.every((a) => !/[\\/:]/.test(a))) return { tier: 'A', rule: `where am I (${program})` }
   if (program === 'command' && args[0] === '-v' && args.length === 2 && !/[\\/]/.test(args[1]!)) return { tier: 'A', rule: 'where am I (command -v)' }
 

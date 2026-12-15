@@ -83,7 +83,11 @@ describe('createToolRegistry', () => {
 // 9,900 since ys_run_script (yellowscript-tools plan Phase 2, 2026-12-11): it
 // costs ~550 and takes the place of Nest's run_python (1,651) in the merged
 // list, so a request carries ~1,100 fewer, though the local set went up.
-const TOOL_PAYLOAD_BUDGET = 9_900
+// 10,050 since checking a running app and waiting on output (2026-12-15):
+// ys_check_page "app:<port>" + the reload step, ys_process debug_port and
+// until, ~130 net after tightening ys_process's own wording. `until` replaces
+// polling turns, each of which cost far more than the description.
+const TOOL_PAYLOAD_BUDGET = 10_050
 
 describe('the tool list fits its budget', () => {
   test(`the full local set is at most ${TOOL_PAYLOAD_BUDGET} characters`, () => {

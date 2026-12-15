@@ -635,6 +635,24 @@ describe('runAgentLoop — long runs', () => {
     assert.equal(result.stopReason, 'complete')
   })
 
+  test('a read whose answer changed is not a repeat (callFreshness): polling a dev server that prints', async () => {
+    const poll = () => streamResult({ toolCalls: [callDelta('ys_read_file', '{"path":"a.txt"}')] })
+    const script = () => [poll(), poll(), poll(), poll(), poll(), streamResult({ content: 'done' })]
+    let printed = 0
+    const changing = await runAgentLoop({
+      client: scriptedStreamer(script()),
+      request: baseRequest,
+      tools: registry(),
+      toolContext,
+      callFreshness: () => `p1:${(printed += 100)}:running`,
+    })
+    assert.ok(changing.toolRuns.every((r) => r.result.summary !== 'Not run: repeated call'))
+
+    // Nothing new each time: still a loop, still stopped.
+    const idle = await runAgentLoop({ client: scriptedStreamer(script()), request: baseRequest, tools: registry(), toolContext, callFreshness: () => 'p1:100:running' })
+    assert.equal(idle.toolRuns.filter((r) => r.result.summary === 'Not run: repeated call').length, 2)
+  })
+
   test('different arguments are not a repeat', async () => {
     const client = scriptedStreamer([
       ...Array.from({ length: 5 }, (_, i) =>

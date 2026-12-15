@@ -59,6 +59,9 @@ export interface ToolRegistryOptions {
   /** Resolved once at activation; null puts the search tools in degraded mode. */
   ripgrepPath: string | null
   diagnostics: DiagnosticsProvider
+  /** Let the Problems panel catch up before ys_diagnostics reads it (an
+   *  absolute file or folder, or null for the workspace). Absent: read at once. */
+  settleDiagnostics?: (scope: string | null) => Promise<void>
   editorState: EditorStateProvider
   /** Read-only fs for the write tools' planning phase. Defaults to node:fs. */
   writeFs?: WriteFs
@@ -106,7 +109,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     createGrepTool(options.ripgrepPath),
     createOutlineTool(symbols),
     ...(symbols ? [createFindSymbolTool(symbols), createReferencesTool(symbols)] : []),
-    createDiagnosticsTool(options.diagnostics),
+    createDiagnosticsTool(options.diagnostics, options.settleDiagnostics),
     createEditorContextTool(options.editorState),
     createReplaceTool(writeFs),
     ...(options.unifiedDiff ? [editFile] : []),

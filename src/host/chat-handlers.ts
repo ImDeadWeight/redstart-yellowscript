@@ -22,6 +22,7 @@ import type { Settings } from './settings.ts'
 import type { Surfaces } from './surfaces.ts'
 import type { Tasks } from './tasks.ts'
 import type { Tooling } from './tooling.ts'
+import { runningProcessViews } from '../tools/background-processes.ts'
 
 export interface ChatHandlersDeps {
   sessions: Pick<Sessions, 'get' | 'send' | 'running'>
@@ -45,7 +46,7 @@ export interface ChatHandlersDeps {
   editorActions: Pick<EditorActions, 'resolveAttachments' | 'searchFiles'>
   tasks: Pick<Tasks, 'openDiff' | 'revert'>
   settings: Pick<Settings, 'push' | 'update'>
-  tooling: Pick<Tooling, 'restart'>
+  tooling: Pick<Tooling, 'restart' | 'processes'>
   conversations: Pick<ConversationStore, 'setDraft'>
   post: (to: Surface, message: HostMessage) => void
   /** Run one of the extension's commands (the login screen's buttons). */
@@ -92,7 +93,15 @@ export function chatViewHandlers(deps: ChatHandlersDeps): ChatViewHandlers {
     onSignIn: (message) => {
       void deps.connection.signInFromPanel(message)
     },
-    onReady: (from, restoredId) => surfaces.ready(from, restoredId),
+    onReady: (from, restoredId) => {
+      surfaces.ready(from, restoredId)
+      deps.post(from, { type: 'processes', running: runningProcessViews(deps.tooling.processes) })
+    },
+    // The task card's Stop: only a process this window started (p1…); the
+    // registry ignores any other id.
+    onStopProcess: (_from, id) => {
+      deps.tooling.processes.stop(id)
+    },
     onOpenHistory: (from) => surfaces.openHistory(from),
     onOpenPage: (from, page) => {
       if (page === 'projects') void projects.push(from)

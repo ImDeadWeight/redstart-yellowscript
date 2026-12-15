@@ -22,7 +22,7 @@ import type { ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Cdp, launch } from './cdp.ts'
 import { killTree } from '../tools/command-run.ts'
@@ -99,6 +99,11 @@ export interface PageCheck {
   /** The `eval` expression's JSON value, or why it failed. */
   evaluation?: { ok: boolean; text: string }
   viewport?: string
+  /** Attached: the app's other local pages, not checked. */
+  otherPages?: string[]
+  /** Attached: how many pages were left out because they are not local. */
+  hiddenPages?: number
+  attached?: boolean
 }
 
 /** What the page shows, evaluated inside it. */
@@ -140,9 +145,69 @@ const centreScript = (selector: string) => `(() => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * True for a page an attached check may look at: one served from this machine
+ * (localhost, 127.x, ::1, a *.localhost name such as a Tauri app's
+ * http://tauri.localhost), a Tauri app's own tauri: scheme, or a file inside
+ * the workspace. The port attached to may be the person's own browser with
+ * debugging on; their other tabs (mail, a bank) are never shown or touched.
+ */
+export function isLocalPage(pageUrl: string, roots: readonly string[]): boolean {
+  let url: URL
+  try {
+    url = new URL(pageUrl)
+  } catch {
+    return false
+  }
+  if (url.protocol === 'tauri:') return true
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host)
+  }
+  if (url.protocol === 'file:') {
+    try {
+      resolveWithinWorkspace(roots, fileURLToPath(url))
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+export interface AttachOptions {
+  /** The DevTools port on 127.0.0.1 (WebView2's --remote-debugging-port). */
+  port: number
+  /** Pick the page whose URL or title contains this; default the first local page. */
+  match?: string
+  /** Workspace roots, for isLocalPage's file: check. */
+  roots: readonly string[]
+}
+
+/** The browser-level DevTools WebSocket behind `port`, always on loopback. */
+async function browserEndpoint(port: number): Promise<string> {
+  let res: Response
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(3_000) })
+  } catch {
+    throw new Error(
+      `nothing answers on 127.0.0.1:${port}. Start the app with debugging on that port first ` +
+        `(ys_process start with "debug_port": ${port} sets it for a Tauri / WebView2 app), and wait until its window is up. ` +
+        'If a copy of the app was already open, the new one may have handed off to it and exited (a single-instance app), ' +
+        'and the open copy has no debugging port: it must be closed first. Ask before closing one you did not start.',
+    )
+  }
+  const info = (await res.json().catch(() => null)) as { webSocketDebuggerUrl?: string } | null
+  if (!info?.webSocketDebuggerUrl) throw new Error(`127.0.0.1:${port} answered, but it is not a DevTools endpoint.`)
+  // Always the loopback address we asked, whatever host it names.
+  return info.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://127.0.0.1:${port}`)
+}
+
 export interface CheckPageOptions {
   url: string
   browser: string
+  /** Attach to a running app's page instead of launching a browser. */
+  attach?: AttachOptions
   waitMs?: number
   screenshot?: boolean
   steps?: PageStep[]
@@ -155,8 +220,14 @@ export interface CheckPageOptions {
 export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
   const started = Date.now()
   const waitMs = Math.min(Math.max(0, options.waitMs ?? DEFAULT_WAIT_MS), MAX_WAIT_MS)
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-browser-'))
+  const attach = options.attach
+  // Attached, nothing is launched, so there is no profile to make or remove.
+  const profile = attach ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'yellowscript-browser-'))
   let child: ChildProcess | undefined
+  let attachedTarget: string | undefined
+  let checkedUrl = options.url
+  let otherPages: string[] = []
+  let hiddenPages = 0
   let cdp: Cdp | undefined
   const events: PageEvent[] = []
   let currentStep = 0
@@ -166,15 +237,39 @@ export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
     if (events.length < MAX_EVENTS) events.push({ kind: e.kind, text: e.text.slice(0, 500), ...(currentStep ? { afterStep: currentStep } : {}) })
   }
   try {
-    const launched = await launch(options.browser, profile)
-    child = launched.child
-    cdp = await Cdp.connect(launched.wsUrl)
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+    let targetId: string
+    if (attach) {
+      cdp = await Cdp.connect(await browserEndpoint(attach.port))
+      const { targetInfos } = (await cdp.send('Target.getTargets')) as { targetInfos: Array<{ targetId: string; type: string; url: string; title: string }> }
+      const pages = targetInfos.filter((t) => t.type === 'page')
+      const local = pages.filter((t) => isLocalPage(t.url, attach.roots))
+      hiddenPages = pages.length - local.length
+      const needle = attach.match?.toLowerCase()
+      const chosen = needle ? local.find((t) => t.url.toLowerCase().includes(needle) || t.title.toLowerCase().includes(needle)) : local[0]
+      if (!chosen) {
+        const listed = local.map((t) => `${t.url}${t.title ? ` ("${t.title}")` : ''}`).join(', ')
+        throw new Error(
+          (needle ? `no local page at 127.0.0.1:${attach.port} matches "${attach.match}".` : `no local page is open at 127.0.0.1:${attach.port}.`) +
+            (listed ? ` Open: ${listed}.` : '') +
+            (hiddenPages ? ` (${hiddenPages} page(s) not on this machine are never checked.)` : ''),
+        )
+      }
+      targetId = chosen.targetId
+      checkedUrl = chosen.url
+      otherPages = local.filter((t) => t !== chosen).map((t) => t.url)
+    } else {
+      const launched = await launch(options.browser, profile!)
+      child = launched.child
+      cdp = await Cdp.connect(launched.wsUrl)
+      targetId = (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId
+    }
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
+    if (attach) attachedTarget = sessionId
 
     let loaded = false
     let onLoad: () => void = () => {}
-    const loadedPromise = new Promise<void>((r) => (onLoad = r))
+    // Renewed before each navigation or reload step, so each waits for its own load.
+    let loadedPromise = new Promise<void>((r) => (onLoad = r))
     cdp.on((method, params, sid) => {
       if (sid !== sessionId) return
       if (method === 'Page.loadEventFired') {
@@ -199,13 +294,28 @@ export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
       const { width, height, mobile } = options.viewport
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, sessionId)
     }
-    const nav = await cdp.send('Page.navigate', { url: options.url }, sessionId)
-    if (nav.errorText) push({ kind: 'request-failed', text: `navigation failed: ${nav.errorText}` })
-    else {
+    const waitForLoad = async () => {
       let loadTimer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([loadedPromise, new Promise((r) => (loadTimer = setTimeout(r, LOAD_TIMEOUT_MS)))])
       // Cleared, or it holds every check (and the extension host's tests) for 15s.
       clearTimeout(loadTimer)
+    }
+    const reload = async () => {
+      loaded = false
+      loadedPromise = new Promise<void>((r) => (onLoad = r))
+      await cdp!.send('Page.reload', { ignoreCache: true }, sessionId)
+      await waitForLoad()
+      if (!loaded) throw new Error(`it did not finish loading within ${LOAD_TIMEOUT_MS / 1000}s`)
+    }
+    if (attach) {
+      // Already running: it is loaded when its document is. A reload step
+      // shows its errors during load.
+      const state = await cdp.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, sessionId).catch(() => null)
+      loaded = state?.result?.value === 'complete'
+    } else {
+      const nav = await cdp.send('Page.navigate', { url: options.url }, sessionId)
+      if (nav.errorText) push({ kind: 'request-failed', text: `navigation failed: ${nav.errorText}` })
+      else await waitForLoad()
     }
     // Let it run: a game loop's errors arrive after load.
     await sleep(waitMs)
@@ -254,6 +364,8 @@ export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
             if (Date.now() > deadline) throw new Error('timed out after 5s')
             await sleep(100)
           }
+        } else if ('reload' in step) {
+          await reload()
         } else if ('screenshot' in step) {
           const shot = await page.send('Page.captureScreenshot', { format: 'png' }, sessionId)
           if (shot?.data) shots.push({ label: step.screenshot, data: shot.data })
@@ -302,31 +414,44 @@ export async function checkPage(options: CheckPageOptions): Promise<PageCheck> {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId).catch(() => null)
       if (shot?.data) screenshot = shot.data
     }
-    const result: PageCheck = { url: options.url, loaded, title: info?.title ?? '', events, summary: summaryLines.join('\n'), durationMs: Date.now() - started }
+    const result: PageCheck = { url: checkedUrl, loaded, title: info?.title ?? '', events, summary: summaryLines.join('\n'), durationMs: Date.now() - started }
     if (screenshot) result.screenshot = screenshot
     if (stepOutcomes.length) result.steps = stepOutcomes
     if (inspections.length) result.inspections = inspections
     if (shots.length) result.shots = shots
     if (evaluation) result.evaluation = evaluation
     if (options.viewport) result.viewport = `${options.viewport.width}x${options.viewport.height}${options.viewport.mobile ? ' (mobile)' : ''}`
-    await cdp.send('Browser.close').catch(() => undefined)
+    if (attach) {
+      result.attached = true
+      if (otherPages.length) result.otherPages = otherPages
+      if (hiddenPages) result.hiddenPages = hiddenPages
+    } else {
+      await cdp.send('Browser.close').catch(() => undefined)
+    }
     return result
   } finally {
+    // Attached, the app is the person's: let go of the page, never close it.
+    if (attachedTarget) await cdp?.send('Target.detachFromTarget', { sessionId: attachedTarget }).catch(() => undefined)
     cdp?.close()
     if (child) killTree(child)
-    // The profile can stay locked for a moment after the browser exits, so the
-    // removal retries. It used to be an unref'd timer, which never fired when
-    // the process ended first (a test run, a closing window): 41 profiles
-    // piled up in the temp folder in one evening. A pending fs call keeps the
-    // process alive until it is done, so it is started here and not awaited:
-    // under load the removal took ~9s, and the result need not wait for it.
-    // Retries back off linearly (100ms, 200ms, …): ~21s at most, for the
-    // locks a just-killed browser (or a virus scan) leaves on ~250 files.
-    // A script that ends with process.exit() must await profilesRemoved().
-    const removal = fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined)
-    removals.add(removal)
-    void removal.finally(() => removals.delete(removal))
+    // (No `return` here when attached: one in a finally replaces the result.)
+    if (profile) removeProfile(profile)
   }
+}
+
+function removeProfile(profile: string): void {
+  // The profile can stay locked for a moment after the browser exits, so the
+  // removal retries. It used to be an unref'd timer, which never fired when
+  // the process ended first (a test run, a closing window): 41 profiles
+  // piled up in the temp folder in one evening. A pending fs call keeps the
+  // process alive until it is done, so it is started here and not awaited:
+  // under load the removal took ~9s, and the result need not wait for it.
+  // Retries back off linearly (100ms, 200ms, …): ~21s at most, for the
+  // locks a just-killed browser (or a virus scan) leaves on ~250 files.
+  // A script that ends with process.exit() must await profilesRemoved().
+  const removal = fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined)
+  removals.add(removal)
+  void removal.finally(() => removals.delete(removal))
 }
 
 /** Profile removals still running (see checkPage's cleanup). */
@@ -364,6 +489,11 @@ export function formatPageCheck(check: PageCheck, screenshotPath: string | null)
   for (const i of check.inspections ?? []) lines.push(`--- inspect ${i.selector} ---`, i.text)
   if (check.evaluation) lines.push('--- eval ---', check.evaluation.ok ? check.evaluation.text : `threw: ${check.evaluation.text}`)
   if (check.summary) lines.push('--- page ---', check.summary)
+  if (check.attached) {
+    lines.push(`--- attached ---`, 'The running app was checked in place and left open.')
+    if (check.otherPages?.length) lines.push(`Its other pages (pick one with target "app:<port> <text in its URL>"): ${check.otherPages.join(', ')}`)
+    if (check.hiddenPages) lines.push(`${check.hiddenPages} page(s) not on this machine were left out.`)
+  }
   if (screenshotPath) lines.push(`Screenshot saved to ${screenshotPath}.`)
   return lines.join('\n')
 }

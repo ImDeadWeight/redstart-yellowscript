@@ -76,6 +76,8 @@ export interface ChatViewHandlers {
   /** Open in Redstart on an artifact card: the link Nest put in the result. */
   onOpenArtifact: (from: Surface, turnId: string, id: string) => void
   onRevertTask: (from: Surface, turnId: string) => void
+  /** The task card's Stop on a background process (p1). */
+  onStopProcess: (from: Surface, id: string) => void
   onResumeTask: (from: Surface, restart: boolean) => void
   onDismissInterrupted: (from: Surface) => void
   /** The person closed an editor tab. */
@@ -332,6 +334,9 @@ export class ChatViewProvider implements vscode.WebviewPanelSerializer {
         break
       case 'dismissInterrupted':
         h.onDismissInterrupted(from)
+        break
+      case 'stopProcess':
+        h.onStopProcess(from, message.id)
         break
     }
   }

@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { ToolCardView } from '../../chat/protocol.ts'
   import { argumentsPreview, commandView } from '../view-model.ts'
+  import { editView } from '../edit-view.ts'
+  import DiffCard from './DiffCard.svelte'
   import Icon from './Icon.svelte'
 
   let { card }: { card: ToolCardView } = $props()
@@ -25,6 +27,8 @@
   })
   /** Commands get a terminal view: the line in, how it ended, what it printed. */
   const command = $derived(commandView(card))
+  /** File edits get a diff view: the change, not the JSON that carried it. */
+  const edit = $derived(editView(card))
   const rejected = $derived(/ — rejected$/.test(card.summary ?? ''))
   /** "Exit code 0 · 1.2s" → "exit 0 · 1.2s"; anything else, its start. */
   const chip = $derived.by(() => {
@@ -43,7 +47,9 @@
   const onNest = $derived(!card.name.startsWith('ys_') && card.name !== 'ask_user' && card.name !== 'update_plan')
 </script>
 
-{#if command}
+{#if edit}
+<DiffCard {card} {edit} />
+{:else if command}
 <div class="card command {card.status}" class:rejected>
   <button type="button" class="head" aria-expanded={open} onclick={() => (open = !open)}>
     <span class="status">

@@ -124,8 +124,10 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
             (pending.debugPort ? `, with its web view's DevTools open on 127.0.0.1:${pending.debugPort}` : ''),
         options: [
           { id: 'run', label: pending.background ? 'Start' : 'Run', kind: 'allow' },
-          ...(always ? [{ id: 'always', label: always, kind: 'always' as const }] : []),
-          ...(wider ? [{ id: 'always-wider', label: `Always allow reading ${wider}`, kind: 'always' as const }] : []),
+          // Short labels: the card shows the command above them; what each one
+          // grants in full is on hover.
+          ...(always ? [{ id: 'always', label: 'Always allow', detail: always, kind: 'always' as const }] : []),
+          ...(wider ? [{ id: 'always-wider', label: 'Always allow the folder above', detail: `Always allow reading ${wider}`, kind: 'always' as const }] : []),
           { id: 'deny', label: 'Deny', kind: 'deny' },
         ],
       })

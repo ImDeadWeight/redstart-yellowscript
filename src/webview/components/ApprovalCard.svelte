@@ -103,6 +103,7 @@
         class={option.kind === 'allow' ? 'primary' : 'secondary'}
         class:deny={option.kind === 'deny'}
         disabled={deciding}
+        title={option.detail}
         onclick={() => choose(option.id)}
       >
         {#if option.kind === 'allow'}<Icon name="check" size={12} />{:else if option.kind === 'deny'}<Icon name="x" size={12} />{/if}
@@ -211,6 +212,19 @@
   .diff .meta { display: none; }
   .more { margin: 0; padding: 4px 8px; font-size: 0.85em; opacity: 0.7; }
   .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
-  .row button { display: inline-flex; align-items: center; gap: 4px; }
+  /* An "Always allow …" label carries the command's rule, which can be long:
+     wrap it inside the card rather than run off the panel (chat.css sets
+     buttons to nowrap). */
+  .row button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .row button :global(.icon) { flex-shrink: 0; }
   .deny { order: -1; margin-right: auto; }
 </style>

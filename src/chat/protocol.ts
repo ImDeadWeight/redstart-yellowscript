@@ -185,6 +185,9 @@ export interface ApprovalOptionView {
   label: string
   /** allow: this once; always: and remember it; deny: do not run. */
   kind: 'allow' | 'always' | 'deny'
+  /** What the choice grants in full, shown on hover: the button keeps a short
+   *  label, since the card already shows the command. */
+  detail?: string
 }
 
 export interface PlanStepView {

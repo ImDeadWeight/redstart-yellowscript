@@ -20,9 +20,19 @@ import {
   labelEnv,
   runCommandLine,
   spawnShell,
+  stripAnsi,
   type CommandRun,
   type RunOptions,
 } from './command-run.ts'
+
+/**
+ * What opens a WebView2 app's DevTools on `port` (a Tauri app on Windows):
+ * WebView2 reads extra browser arguments from this variable, and the port
+ * listens on 127.0.0.1 only. Other web views ignore it.
+ */
+export function webViewDebugEnv(port: number): Record<string, string> {
+  return { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }
+}
 
 /** How many background processes may run at once. */
 export const MAX_BACKGROUND = 4
@@ -41,6 +51,8 @@ export interface BackgroundProcess {
   url?: string
   /** The OS process id of the shell it runs in. */
   pid?: number
+  /** Its web view's DevTools port on 127.0.0.1 (ys_process start debug_port). */
+  debugPort?: number
 }
 
 /** One thing Yellowscript started, as ys_process list shows it. */
@@ -86,6 +98,79 @@ export interface BackgroundStart {
   url?: string
 }
 
+/**
+ * The port a server said it could not have ("EADDRINUSE :::5175", Vite's
+ * "Port 5175 is already in use" or "Port 5173 is in use, trying another
+ * one"), or null.
+ */
+export function portInUse(output: string): number | null {
+  const m =
+    /EADDRINUSE\D{0,40}?(\d{2,5})\b/i.exec(output) ??
+    /\bport\s+(\d{2,5})\s+is\s+(?:already\s+)?in\s+use/i.exec(output) ??
+    /address already in use\D{0,40}?(\d{2,5})\b/i.exec(output) ??
+    /(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\D{0,40}?(?:already\s+)?in\s+use/i.exec(output)
+  const port = m ? Number(m[1]) : NaN
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null
+}
+
+/** Who holds `port`, as far as Yellowscript knows: one of its own processes
+ *  (by the address it printed), or not one of its own. */
+export function describePortHolder(port: number, records: readonly ProcessRecord[]): string {
+  const ours = records.filter((r) => r.running && r.url && new RegExp(`:${port}(?:/|$)`).test(r.url))
+  if (ours.length) {
+    const r = ours[0]!
+    return `Port ${port} is held by Yellowscript's ${r.id} (${r.command}${r.chat ? `, started by chat ${r.chat}` : ''}). Use that one, or stop it with ys_process first.`
+  }
+  return (
+    `Port ${port} is held by a process Yellowscript did not start: likely the person's own dev server, or another window. ` +
+    `Do not stop it unasked: tell the person, or use what is already serving on that port. ` +
+    `\`netstat -ano | findstr :${port}\` shows its pid.`
+  )
+}
+
+/**
+ * What a read about processes depends on besides its arguments, for the
+ * repeat guard (agent/loop.ts callFreshness), or null for any other call.
+ * Reading p1's output after it printed more is a new question, and so is a
+ * page check after a dev server rebuilt (it printed): neither is a repeat.
+ * Reading again with nothing new still counts, so a model that polls an idle
+ * process in a loop is still stopped (and told to use wait_s).
+ */
+export function processReadFreshness(processes: Pick<BackgroundProcesses, 'outputMark' | 'list'>, name: string, args: string): string | null {
+  if (name === 'ys_check_page') {
+    const marks = processes.list().filter((p) => p.running).map((p) => processes.outputMark(p.id))
+    return marks.length ? marks.join(',') : null
+  }
+  if (name !== 'ys_process' && name !== 'ys_process_output') return null
+  let parsed: { action?: unknown; id?: unknown }
+  try {
+    parsed = JSON.parse(args) as { action?: unknown; id?: unknown }
+  } catch {
+    return null
+  }
+  const action = name === 'ys_process_output' ? 'output' : parsed.action
+  if (action === 'list') return processes.list().map((p) => processes.outputMark(p.id)).join(',') || null
+  if (action === 'output' && typeof parsed.id === 'string') return processes.outputMark(parsed.id)
+  return null
+}
+
+/** The background processes running now, as the chat views show them
+ *  (protocol.ts RunningProcessView). */
+export function runningProcessViews(
+  processes: Pick<BackgroundProcesses, 'records'>,
+): { id: string; command: string; url?: string; chat?: string; debugPort?: number }[] {
+  return processes
+    .records()
+    .filter((r) => r.kind === 'background' && r.running)
+    .map((r) => ({
+      id: r.id,
+      command: r.command,
+      ...(r.url ? { url: r.url } : {}),
+      ...(r.chat ? { chat: r.chat } : {}),
+      ...(r.debugPort ? { debugPort: r.debugPort } : {}),
+    }))
+}
+
 /** How long a start waits for an address or an exit before answering. */
 export const START_WAIT_MS = 5_000
 
@@ -100,20 +185,30 @@ export async function startInBackground(
   cwd: string,
   waitMs = START_WAIT_MS,
   chat?: string,
+  debugPort?: number,
 ): Promise<BackgroundStart> {
-  const started = processes.start(command, cwd, chat)
+  const started = processes.start(command, cwd, chat, debugPort)
   const settled = await processes.waitForStart(started.id, waitMs)
   const first = await processes.output(started.id)
   const output = redactUrlCredentials(first?.text.trimEnd() ?? '')
   const tail = output ? `\n--- output ---\n${output.slice(-4_000)}` : ''
   const id = started.id
   const named = `${id}${started.pid ? ` (pid ${started.pid})` : ''}`
+  const debug = debugPort ? ` Its web view's DevTools: ys_check_page {"target": "app:${debugPort}"} once its window is up.` : ''
   const more = `Read more with ys_process {"action":"output","id":"${id}"}; end it with "action":"stop".`
+  const port = portInUse(output)
+  const busy = port === null ? '' : `\n${describePortHolder(port, processes.records().filter((r) => r.id !== id))}`
 
   if (!settled.running) {
     const code = settled.exitCode
+    // A single-instance app (Tauri's plugin) hands off to a copy already open
+    // and exits 0 at once; that copy has no debugging port.
+    const handedOff =
+      debugPort && code === 0
+        ? '\nIt ended at once: if a copy of this app is already open, it may have handed off to that copy, which has no DevTools port. Close it first (ask before closing one you did not start).'
+        : ''
     return {
-      text: `${named} exited with code ${code ?? 'none'}: ${command}${tail || '\n(no output)'}`,
+      text: `${named} exited with code ${code ?? 'none'}: ${command}${tail || '\n(no output)'}${busy}${handedOff}`,
       isError: code !== 0,
       exitCode: code,
       processId: id,
@@ -121,7 +216,7 @@ export async function startInBackground(
   }
   if (settled.url) {
     return {
-      text: `${named} is serving ${settled.url} (${command}). Check it with ys_check_page.${tail}\n${more}`,
+      text: `${named} is serving ${settled.url} (${command}). Check it with ys_check_page.${debug}${tail}${busy}\n${more}`,
       isError: false,
       exitCode: null,
       processId: id,
@@ -129,7 +224,7 @@ export async function startInBackground(
     }
   }
   return {
-    text: `${named} is running (${command}); no address seen in its first ${Math.round(waitMs / 1000)}s.${tail || '\n(no output yet)'}\n${more}`,
+    text: `${named} is running (${command}); no address seen in its first ${Math.round(waitMs / 1000)}s.${debug}${tail || '\n(no output yet)'}${busy}\n${more}`,
     isError: false,
     exitCode: null,
     processId: id,
@@ -146,7 +241,7 @@ export function describeRunning(list: readonly BackgroundProcess[], now = Date.n
   const parts = running.map((p) => {
     const minutes = Math.max(0, Math.round((now - p.startedAt) / 60_000))
     const age = minutes < 1 ? 'just started' : `started ${minutes} min ago`
-    return `${p.id} "${p.command}"${p.url ? ` → ${p.url}` : ''} (${p.pid ? `pid ${p.pid}, ` : ''}${age})`
+    return `${p.id} "${p.command}"${p.url ? ` → ${p.url}` : ''}${p.debugPort ? ` [DevTools 127.0.0.1:${p.debugPort}]` : ''} (${p.pid ? `pid ${p.pid}, ` : ''}${age})`
   })
   return `Running now: ${parts.join('; ')}`
 }
@@ -215,9 +310,47 @@ export class BackgroundProcesses {
   private next = 1
   private nextCommand = 1
   private readonly onOutput: ((id: string, chunk: string) => void) | undefined
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(onOutput?: (id: string, chunk: string) => void) {
     this.onOutput = onOutput
+  }
+
+  /** Called when a background process starts, finds its address, or ends:
+   *  what the person's view of running processes follows. */
+  onChange(listener: () => void): { dispose(): void } {
+    this.changeListeners.add(listener)
+    return { dispose: () => this.changeListeners.delete(listener) }
+  }
+
+  private changed(): void {
+    for (const l of this.changeListeners) {
+      try {
+        l()
+      } catch {
+        // A view's error is not the registry's.
+      }
+    }
+  }
+
+  /** How far a background process's output has got and whether it still
+   *  runs ("p1:1234:running"), or null for an unknown id. Changes whenever
+   *  there is something new to read. */
+  outputMark(id: string): string | null {
+    const e = this.entries.get(id)
+    if (!e) return null
+    return `${id}:${e.dropped + e.buffer.length}:${e.running ? 'running' : `exit ${e.exitCode}`}`
+  }
+
+  /** A background process already running this command in this folder: a
+   *  second dev server would only fight the first for its port. */
+  runningSame(command: string, cwd: string): BackgroundProcess | null {
+    const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+    const dir = (s: string) => s.replace(/[\\/]+$/, '').toLowerCase()
+    for (const e of this.entries.values()) {
+      if (e.running && norm(e.command) === norm(command) && dir(e.cwd) === dir(cwd)) return this.view(e)
+    }
+    return null
   }
 
   /**
@@ -272,7 +405,7 @@ export class BackgroundProcesses {
   }
 
   /** Start an approved command. Throws when too many are running. */
-  start(command: string, cwd: string, chat?: string): BackgroundProcess {
+  start(command: string, cwd: string, chat?: string, debugPort?: number): BackgroundProcess {
     const running = [...this.entries.values()].filter((e) => e.running)
     if (running.length >= MAX_BACKGROUND) {
       throw new Error(
@@ -280,7 +413,7 @@ export class BackgroundProcesses {
       )
     }
     const id = `p${this.next++}`
-    const child = spawnShell(command, cwd, labelEnv(chat ? { id, chat } : { id }))
+    const child = spawnShell(command, cwd, { ...labelEnv(chat ? { id, chat } : { id }), ...(debugPort ? webViewDebugEnv(debugPort) : {}) })
     const entry: Entry = {
       id,
       command,
@@ -295,13 +428,17 @@ export class BackgroundProcesses {
       stopRequested: false,
       ...(child.pid !== undefined ? { pid: child.pid } : {}),
       ...(chat ? { chat } : {}),
+      ...(debugPort ? { debugPort } : {}),
     }
     const append = (chunk: string) => {
       entry.buffer += chunk
       // Look at the tail, so a banner split across two chunks is still seen.
       if (!entry.url) {
         const url = detectServerUrl(entry.buffer.slice(-(chunk.length + 400)))
-        if (url) entry.url = url
+        if (url) {
+          entry.url = url
+          this.changed()
+        }
       }
       if (entry.buffer.length > BACKGROUND_BUFFER_CHARS) {
         const over = entry.buffer.length - BACKGROUND_BUFFER_CHARS
@@ -319,8 +456,10 @@ export class BackgroundProcesses {
       entry.running = false
       entry.exitCode = code
       entry.endedAt = Date.now()
+      this.changed()
     })
     this.entries.set(id, entry)
+    this.changed()
     return this.view(entry)
   }
 
@@ -328,19 +467,29 @@ export class BackgroundProcesses {
    * What is new since the last read (or everything, `all`), after waiting up
    * to `waitMs` for the first output or for more.
    */
-  async output(id: string, options: { waitMs?: number; all?: boolean } = {}): Promise<{ process: BackgroundProcess; text: string; missed: number } | null> {
+  async output(
+    id: string,
+    options: { waitMs?: number; all?: boolean; until?: RegExp } = {},
+  ): Promise<{ process: BackgroundProcess; text: string; missed: number; matched?: boolean } | null> {
     const entry = this.entries.get(id)
     if (!entry) return null
-    const waitMs = Math.min(Math.max(0, options.waitMs ?? 0), 30_000)
+    const waitMs = Math.min(Math.max(0, options.waitMs ?? 0), 60_000)
     const deadline = Date.now() + waitMs
-    while (Date.now() < deadline && entry.running && entry.dropped + entry.buffer.length <= entry.readTo) {
+    const start = Math.max(entry.readTo, entry.dropped)
+    // With `until`, wait for that text in what is new (the dev server's
+    // "ready in", a test run's summary), not merely for any output.
+    const newText = () => stripAnsi(entry.buffer.slice(Math.max(0, start - entry.dropped)))
+    const waiting = () =>
+      options.until ? !options.until.test(newText()) : entry.dropped + entry.buffer.length <= entry.readTo
+    while (Date.now() < deadline && entry.running && waiting()) {
       await new Promise((r) => setTimeout(r, 100))
     }
+    const matched = options.until ? options.until.test(newText()) : undefined
     const end = entry.dropped + entry.buffer.length
     const from = options.all ? entry.dropped : Math.max(entry.readTo, entry.dropped)
     const missed = options.all ? entry.dropped : Math.max(0, entry.dropped - entry.readTo)
     entry.readTo = end
-    return { process: this.view(entry), text: entry.buffer.slice(from - entry.dropped), missed }
+    return { process: this.view(entry), text: entry.buffer.slice(from - entry.dropped), missed, ...(matched !== undefined ? { matched } : {}) }
   }
 
   /**
@@ -416,6 +565,7 @@ export class BackgroundProcesses {
     const view: BackgroundProcess = { id: e.id, command: e.command, cwd: e.cwd, startedAt: e.startedAt, exitCode: e.exitCode, running: e.running }
     if (e.url) view.url = e.url
     if (e.pid !== undefined) view.pid = e.pid
+    if (e.debugPort) view.debugPort = e.debugPort
     return view
   }
 

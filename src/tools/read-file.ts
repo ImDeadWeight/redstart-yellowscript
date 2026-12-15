@@ -21,6 +21,7 @@ import { resolveReadPath } from './read-scope.ts'
 import { noteSeen } from './read-ledger.ts'
 import { secretReason } from './protected-paths.ts'
 import { formatOutline, outlineOf, type SymbolProvider } from './symbols.ts'
+import { staleDocNote } from './doc-freshness.ts'
 
 /** Lines returned when the model doesn't ask for a range. Large enough for
  *  almost any source file, small enough that a bundled asset can't eat the
@@ -137,6 +138,14 @@ export function createReadFileTool(symbols: SymbolProvider | null = null): Tool 
         return toolOk(`${label} is empty (0 bytes).`, `Read ${label} — empty`)
       }
 
+      // A doc the model keeps about the code: say which files it names have
+      // changed since it was written (doc-freshness.ts).
+      const staleNote = await staleDocNote(absolute, buffer.toString('utf8'), stat.mtimeMs, [
+        ...context.workspaceRoots,
+        ...(context.readRoots ?? []),
+      ]).catch(() => null)
+      const stale = staleNote ? `\n\n${staleNote}` : ''
+
       const lines = buffer.toString('utf8').split('\n')
       // A trailing newline yields a final empty element that is not a real line.
       if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
@@ -153,7 +162,7 @@ export function createReadFileTool(symbols: SymbolProvider | null = null): Tool 
           `${label} (${lines.length} lines)\n\n--- outline ---\n${outline || '(no symbols found)'}\n\n--- lines 1-${OUTLINE_HEAD_LINES} ---\n${head}\n\n` +
             `[${lines.length} lines. This is its outline and first ${OUTLINE_HEAD_LINES} lines; read a range with offset and limit.]`,
         )
-        return toolOk(text, `Read ${label} — outline (${lines.length} lines)`, true)
+        return toolOk(`${text}${stale}`, `Read ${label} — outline (${lines.length} lines)`, true)
       }
 
       const offset = intArg(args, 'offset') ?? 1
@@ -204,7 +213,7 @@ export function createReadFileTool(symbols: SymbolProvider | null = null): Tool 
           : `${label} (lines ${start}-${lastLine} of ${lines.length})`
 
       return toolOk(
-        `${header}\n\n${text}${more}`,
+        `${header}\n\n${text}${more}${stale}`,
         `Read ${label}${rendered.length === lines.length ? '' : ` (lines ${start}–${lastLine})`}`,
         withheld > 0,
       )

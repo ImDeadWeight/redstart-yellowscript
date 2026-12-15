@@ -45,7 +45,7 @@ export type { TurnPart } from './turn-parts.ts'
  * version it was built with; a mismatch means VSCode served a cached bundle
  * from a previous install, and the host says so rather than half-working.
  */
-export const PROTOCOL_VERSION = 8
+export const PROTOCOL_VERSION = 9
 
 // ---------------------------------------------------------------------------
 // Shared view model
@@ -415,12 +415,26 @@ export type WebviewMessage =
   /** The task summary: undo every write of the run `turnId`. */
   | { type: 'revertTask'; turnId: string }
   | { type: 'openArtifact'; turnId: string; id: string }
+  /** Stop a background process Yellowscript started (p1), from the task card. */
+  | { type: 'stopProcess'; id: string }
+
+/** A background process still running, for the task cards' Stop buttons. */
+export interface RunningProcessView {
+  id: string
+  command: string
+  url?: string
+  /** The conversation that started it. */
+  chat?: string
+  debugPort?: number
+}
 
 // ---------------------------------------------------------------------------
 // host → webview
 // ---------------------------------------------------------------------------
 
 export type HostMessage =
+  /** The background processes running now; sent on every start, address and exit. */
+  | { type: 'processes'; running: RunningProcessView[] }
   /** Full state handoff in reply to `ready`. Always safe to apply from scratch. */
   | {
       type: 'init'
@@ -639,6 +653,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | null {
       return { type: 'resumeTask', restart: msg.restart === true }
     case 'dismissInterrupted':
       return { type: 'dismissInterrupted' }
+    case 'stopProcess':
+      return typeof msg.id === 'string' && /^p\d+$/.test(msg.id) ? { type: 'stopProcess', id: msg.id } : null
     case 'openTaskDiff':
       return typeof msg.turnId === 'string' && typeof msg.path === 'string' ? { type: 'openTaskDiff', turnId: msg.turnId, path: msg.path } : null
     case 'revertTask':

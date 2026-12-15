@@ -157,7 +157,9 @@ evidence; the third stops the run and tells you what it tried. A reply
 caught looping is dropped and asked for again with the note. Each firing is
 a "Changed approach: …" line in the turn. With a web tool present, the notes
 also suggest looking the failure up, and a lookup is never what is paused.
-A tool call repeated with identical arguments a fourth time is not run.
+A tool call repeated with identical arguments a fourth time is not run. A
+read whose answer has changed is not a repeat: `ys_process` `output` after the
+process printed more, or `ys_check_page` after a dev server rebuilt.
 
 **Every reply is capped at 16,384 tokens** (`max_tokens`). A reply cut off
 there never runs its half-written call: it is asked for once more with a
@@ -200,7 +202,7 @@ act on).
 
 | Tool | What it does |
 |---|---|
-| `ys_read_file` | A file's content, truncated at 20k characters. Over 400 lines without `offset`: its outline and first 80 lines. |
+| `ys_read_file` | A file's content, truncated at 20k characters. Over 400 lines without `offset`: its outline and first 80 lines. A markdown doc under `.yellowscript/` comes with a **Possibly stale** note listing the source files it names that changed after it was last written. |
 | `ys_view_image` | A PNG, JPEG, GIF or WebP image (up to 4 MB), shown to the model when it reads images. |
 | `ys_outline` | A file's functions, classes and methods with line ranges. |
 | `ys_find_symbol` | Where a name is defined (up to 20). |
@@ -208,9 +210,9 @@ act on).
 | `ys_list_directory` | A folder's entries with sizes and types. |
 | `ys_glob` | Files by glob pattern (ripgrep, with a fallback). Names matching folders when no file matches. |
 | `ys_grep` | File contents by regex (ripgrep, with a fallback). |
-| `ys_diagnostics` | VS Code's errors, warnings and hints, with locations. |
+| `ys_diagnostics` | VS Code's errors, warnings and hints, with locations. It waits (up to 2.5s) for the Problems panel to settle first, and opens a file no editor has open, since a language server reports only on open files. |
 | `ys_editor_context` | The open file, cursor, selection, and open files. |
-| `ys_check_page` | Loads a `localhost` URL or workspace HTML file in headless Edge/Chrome/Chromium: exceptions, console errors, failed requests, canvases and visible text, and a screenshot (to the model only if it reads images). Up to 20 `steps` act on the page (`key`, `click`, `type`, `wait_for`, `inspect`…); `eval` reads a value afterwards. `YELLOWSCRIPT_BROWSER` picks the browser. |
+| `ys_check_page` | Loads a `localhost` URL or workspace HTML file in headless Edge/Chrome/Chromium: exceptions, console errors, failed requests, canvases and visible text, and a screenshot (to the model only if it reads images). Up to 20 `steps` act on the page (`key`, `click`, `type`, `wait_for`, `inspect`…); `eval` reads a value afterwards; a `reload` step reloads and waits for load. `YELLOWSCRIPT_BROWSER` picks the browser. `target: "app:9222"` checks a running desktop app's window in place (Tauri on WebView2, started with `ys_process` `debug_port`): its real bridge and backend, nothing navigated or closed. Only a DevTools port on 127.0.0.1, and only pages served from this machine: the person's other tabs are never shown. |
 
 ### Files on the Nest (`nest:` paths)
 
@@ -268,9 +270,9 @@ These checks are in the tool, so they apply under **Always allow edits** too.
 
 | Tool | What it does |
 |---|---|
-| `ys_run_command` | A shell command (cmd.exe on Windows, `/bin/sh` elsewhere). The result starts with its exit code. `timeout_s` up to 900. One-shot commands run with `CI=1` (`commands.nonInteractive`). |
+| `ys_run_command` | A shell command (cmd.exe on Windows, `/bin/sh` elsewhere). The result starts with its exit code. `timeout_s` up to 900. One-shot commands run with `CI=1` (`commands.nonInteractive`). On Windows a bare `node -e "…"` or `python -c "…"` runs as a `ys_run_script` script instead, since cmd.exe mangles its quotes. |
 | `ys_run_script` | A short Python or Node script (`language`, `code`), fed on stdin to `python -` (`python3 -` off Windows) or `node -`, so there is no shell quoting and imports resolve from `cwd`. It asks every time and shows its code on the card; **Always allow** is never offered. Up to 20,000 characters. |
-| `ys_process` | Background commands (a dev server, a watcher): `start` waits up to 5s for the address it prints; `output` reads what it printed since; `stop` ends it and its process tree. All stop when the window closes. |
+| `ys_process` | Background commands (a dev server, a watcher): `start` waits up to 5s for the address it prints; `output` reads what it printed since, waiting `wait_s` (up to 60) for more or `until` a text appears (`"ready|error"`); `stop` ends it and its process tree. A second start of a command already running is refused; a start that finds its port taken says whose it is. `debug_port` opens a Tauri/WebView2 app's DevTools for `ys_check_page`. The task card marks what still runs, with a **Stop** button. All stop when the window closes. |
 
 Output streams into the **Yellowscript Commands** output channel. A command
 that ends on a prompt nobody can answer is reported as such, with a hint to

@@ -20,12 +20,12 @@ import type { HostMessage } from '../chat/protocol.ts'
 import { approvalInfo, callWithApproval } from '../nest/approval.ts'
 import { nestFetch, type NestClient } from '../nest/client.ts'
 import { McpHost, withProjectMeta, type McpTool } from '../nest/mcp-host.ts'
-import { BackgroundProcesses } from '../tools/background-processes.ts'
+import { BackgroundProcesses, runningProcessViews } from '../tools/background-processes.ts'
 import { stripAnsi } from '../tools/command-run.ts'
 import { createToolRegistry, mergeNestTools, type NestToolRef, type ToolRegistry } from '../tools/registry.ts'
 import type { ToolContext } from '../tools/types.ts'
 import { makeNestApprovalDeps, promptInChat } from '../ui/nest-approval.ts'
-import { diagnosticsProvider, editorStateProvider, resolveRipgrep, symbolProvider } from '../ui/tool-providers.ts'
+import { diagnosticsProvider, editorStateProvider, resolveRipgrep, settleDiagnostics, symbolProvider } from '../ui/tool-providers.ts'
 import { config } from './config.ts'
 
 export interface ToolingDeps {
@@ -67,12 +67,15 @@ export function createTooling(deps: ToolingDeps): Tooling {
   const { log } = deps
   const commandChannel = vscode.window.createOutputChannel('Yellowscript Commands')
   const processes = new BackgroundProcesses((id, chunk) => commandChannel.append(`[${id}] ${stripAnsi(chunk)}`))
+  // The task cards' Stop buttons follow what is running.
+  const processWatch = processes.onChange(() => deps.broadcast({ type: 'processes', running: runningProcessViews(processes) }))
   /** Resolved once — the binary does not move while the window is open, and
    *  probing the filesystem on every search would be wasteful. */
   const ripgrepPath = resolveRipgrep()
   const tools = createToolRegistry({
     ripgrepPath,
     diagnostics: diagnosticsProvider,
+    settleDiagnostics,
     symbols: symbolProvider,
     editorState: editorStateProvider,
     processes,
@@ -295,6 +298,6 @@ export function createTooling(deps: ToolingDeps): Tooling {
       processes.stopAll()
       mcpHost?.stop()
     },
-    disposables: [commandChannel, { dispose: () => void processes.stopAll() }],
+    disposables: [commandChannel, processWatch, { dispose: () => void processes.stopAll() }],
   }
 }

@@ -201,6 +201,9 @@ export interface PendingCommand {
   timeoutMs?: number
   /** Start it as a background process (ys_process start) instead of waiting. */
   background?: boolean
+  /** Background: open a WebView2 app's DevTools on this 127.0.0.1 port, for
+   *  ys_check_page attach (sets WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS). */
+  debugPort?: number
   /** Written to the command's stdin (ys_run_script's code). */
   stdin?: string
   /** A ys_run_script script: always asks, shows its code, never "Always allow". */

@@ -12,7 +12,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
-import { isNoOpCommand, runCommandTool } from './run-command.ts'
+import { inlineScript, isNoOpCommand, runCommandTool } from './run-command.ts'
 
 let work: string
 let ctx: { workspaceRoots: string[] }
@@ -125,5 +125,32 @@ describe('a package manager that would leave the workspace (2026-11-24)', () => 
       const result = await runCommandTool.execute({ command, cwd: 'empty' }, wsCtx)
       assert.equal(result.isError, false, command)
     }
+  })
+})
+
+describe('node -e / python -c run as a script on Windows (2026-12-15)', () => {
+  it('reads the code as bash would', () => {
+    assert.deepEqual(inlineScript('node -e "console.log(\\"hi\\")"'), { language: 'node', code: 'console.log("hi")' })
+    assert.deepEqual(inlineScript("node -e 'console.log(\"a b\")'"), { language: 'node', code: 'console.log("a b")' })
+    assert.deepEqual(inlineScript('python -c "import json; print(json.dumps({\\"a\\": 1}))"'), { language: 'python', code: 'import json; print(json.dumps({"a": 1}))' })
+    assert.deepEqual(inlineScript('node.exe --eval "process.exit(0)"'), { language: 'node', code: 'process.exit(0)' })
+    assert.deepEqual(inlineScript('node -e process.version'), { language: 'node', code: 'process.version' })
+  })
+
+  it('leaves anything else to run as written', () => {
+    assert.equal(inlineScript('node -e "x" | findstr y'), null)
+    assert.equal(inlineScript('node -e "a" "b"'), null)
+    assert.equal(inlineScript('node -c "x"'), null, 'node -c is --check, not code')
+    assert.equal(inlineScript('python -e "x"'), null)
+    assert.equal(inlineScript('node script.js'), null)
+    assert.equal(inlineScript('node -e ""'), null)
+  })
+
+  it('the tool plans it as a script that shows its code', { skip: process.platform !== 'win32' && 'cmd.exe only' }, async () => {
+    const result = await runCommandTool.execute({ command: 'node -e "console.log(\\"hi\\")"' }, ctx)
+    assert.equal(result.pendingCommand?.command, 'node -')
+    assert.equal(result.pendingCommand?.script, 'node')
+    assert.equal(result.pendingCommand?.stdin, 'console.log("hi")')
+    assert.match(result.content, /would lose its quotes in cmd\.exe/)
   })
 })

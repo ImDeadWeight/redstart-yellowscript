@@ -62,13 +62,13 @@ const SEVERITY_ORDER: Record<DiagnosticSeverity, number> = {
   hint: 3,
 }
 
-export function createDiagnosticsTool(provider: DiagnosticsProvider): Tool {
+export function createDiagnosticsTool(provider: DiagnosticsProvider, settle?: (scope: string | null) => Promise<void>): Tool {
   return {
     definition: {
       name: assertWorkspaceToolName('ys_diagnostics'),
       description:
         'The errors and warnings the language servers report (the Problems panel), errors first. ' +
-        'Use it to check that code compiles. It can lag a moment behind an edit.',
+        'Use it to check that code compiles.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -108,6 +108,9 @@ export function createDiagnosticsTool(provider: DiagnosticsProvider): Tool {
         if (resolved === null) return toolError(`"${scope}" is outside the workspace.`)
         scopePrefix = resolved
       }
+      // The panel trails an edit: let it catch up (and open a file no editor
+      // has open, or its language server never reports on it).
+      await settle?.(scopePrefix).catch(() => undefined)
 
       const relevant = provider()
         .filter((record) => SEVERITY_ORDER[record.severity] <= severityCutoff)

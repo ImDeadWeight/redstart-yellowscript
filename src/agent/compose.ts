@@ -18,7 +18,7 @@ import type { HostMessage } from '../chat/protocol.ts'
 import { ChatSession } from '../chat/session.ts'
 import type { NestClient } from '../nest/client.ts'
 import type { BackgroundProcesses } from '../tools/background-processes.ts'
-import { describeRunning } from '../tools/background-processes.ts'
+import { describeRunning, processReadFreshness } from '../tools/background-processes.ts'
 import type { ToolRegistry } from '../tools/registry.ts'
 import { usableReadRoots } from '../tools/read-scope.ts'
 import { buildWorkspaceContext } from '../tools/workspace-context.ts'
@@ -56,7 +56,7 @@ export interface AgentSetup {
   /** The Nest project requests are for, named in the workspace message. */
   project(): { id: string; name: string } | null
   /** What is running, told to the model on each request. */
-  processes: Pick<BackgroundProcesses, 'list'>
+  processes: Pick<BackgroundProcesses, 'list' | 'outputMark'>
   gates: AgentGates
   /** After an applied write: the problems now in those files. Absent: none are reported. */
   diagnosticsAfterWrite?: (files: string[]) => Promise<string | null>
@@ -107,6 +107,7 @@ export function composeSession(setup: AgentSetup, conversationId: string, hooks:
       })
     },
     liveState: () => describeRunning(setup.processes.list()),
+    callFreshness: (name, args) => processReadFreshness(setup.processes, name, args),
     maxTurns: () => setup.maxTurns(),
     ...(setup.stagnation ? { stagnation: setup.stagnation } : {}),
     ...(hooks.onAgentResult ? { onAgentResult: hooks.onAgentResult } : {}),

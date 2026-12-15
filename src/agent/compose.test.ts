@@ -44,7 +44,7 @@ const call = (id: string, name: string, args: unknown): Partial<StreamResult> =>
   toolCalls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] as StreamResult['toolCalls'],
 })
 
-function headless(options: { roots: string[]; client: NestClient; processes?: Pick<BackgroundProcesses, 'list'> }) {
+function headless(options: { roots: string[]; client: NestClient; processes?: Pick<BackgroundProcesses, 'list' | 'outputMark'> }) {
   const processes = new BackgroundProcesses()
   const tools = createToolRegistry({
     ripgrepPath: null,
@@ -107,7 +107,7 @@ describe('composeSession', () => {
   test('what is running is put on the newest message', async () => {
     const root = tempDir()
     const client = scripted([{ content: 'ok' }])
-    const running = { list: () => [{ id: 'p1', command: 'npm run dev', cwd: root, startedAt: Date.now(), exitCode: null, running: true, url: 'http://localhost:5173' }] }
+    const running = { list: () => [{ id: 'p1', command: 'npm run dev', cwd: root, startedAt: Date.now(), exitCode: null, running: true, url: 'http://localhost:5173' }], outputMark: () => null }
     const { session } = headless({ roots: [root], client, processes: running })
     await session.send('is it up?')
     const newest = String(client.requests[0]!.messages.at(-1)!.content)

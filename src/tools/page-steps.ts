@@ -26,8 +26,11 @@ export type PageStep =
   | { waitFor: string }
   | { screenshot: string }
   | { inspect: string }
+  /** Reload the page and wait for its load: an app checked in place
+   *  (target "app:<port>") shows its errors during load this way. */
+  | { reload: true }
 
-const ACTIONS = ['key', 'click', 'type', 'wait_ms', 'wait_for', 'screenshot', 'inspect'] as const
+const ACTIONS = ['key', 'click', 'type', 'wait_ms', 'wait_for', 'screenshot', 'inspect', 'reload'] as const
 /** What a step may carry besides its action. */
 const MODIFIERS = ['hold_ms', 'into']
 
@@ -62,6 +65,7 @@ export function describeStep(step: PageStep): string {
   if ('waitMs' in step) return `wait ${step.waitMs}ms`
   if ('waitFor' in step) return `wait_for ${JSON.stringify(step.waitFor)}`
   if ('screenshot' in step) return `screenshot "${step.screenshot}"`
+  if ('reload' in step) return 'reload'
   return `inspect ${JSON.stringify(step.inspect)}`
 }
 
@@ -116,6 +120,10 @@ export function parseSteps(raw: unknown): { steps: PageStep[] } | { error: strin
       case 'inspect':
         if (typeof value !== 'string' || !value.trim()) return { error: `${at}: "inspect" takes a CSS selector.` }
         steps.push({ inspect: value })
+        break
+      case 'reload':
+        if (value !== true) return { error: `${at}: write {"reload": true}.` }
+        steps.push({ reload: true })
         break
     }
   }

@@ -80,7 +80,9 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
         subject: pending.command,
         detail: script
           ? `${where}\n\n${pending.stdin ?? ''}`
-          : where + (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : ''),
+          : where +
+            (endsProcesses(pending.command) ? ` ${describeKillTargets(pending.command, deps.processes)}` : '') +
+            (pending.debugPort ? `, with its web view's DevTools open on 127.0.0.1:${pending.debugPort}` : ''),
         options: [
           { id: 'run', label: pending.background ? 'Start' : 'Run', kind: 'allow' },
           ...(always ? [{ id: 'always', label: always, kind: 'always' as const }] : []),
@@ -97,13 +99,14 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
     const channel = deps.channel
     const allowedBy = decision.kind === 'allowed' ? `allowed: ${decision.rules.map(ruleLabel).join(', ')}` : null
     const how = safe ? `, safe: ${safe.rule}` : allowedBy ? `, ${allowedBy}` : ''
-    channel.appendLine(`\n$ ${pending.command}    (${pending.label}${how})`)
+    const debug = pending.debugPort ? `, DevTools 127.0.0.1:${pending.debugPort}` : ''
+    channel.appendLine(`\n$ ${pending.command}    (${pending.label}${how}${debug})`)
     const auto = safe ? { autoRule: safe.rule } : allowedBy ? { autoRule: allowedBy } : {}
 
     if (pending.background) {
       try {
         // Waits for its address or its exit, so the model is told which.
-        return { ...(await startInBackground(deps.processes, pending.command, pending.cwd, undefined, deps.conversationId)), ...auto }
+        return { ...(await startInBackground(deps.processes, pending.command, pending.cwd, undefined, deps.conversationId, pending.debugPort)), ...auto }
       } catch (err) {
         return { text: `Could not start the command: ${err instanceof Error ? err.message : String(err)}`, isError: true }
       }

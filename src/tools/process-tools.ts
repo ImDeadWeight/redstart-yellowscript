@@ -62,7 +62,7 @@ function resolveCwd(context: ToolContext, requested: string | null): { ok: true;
   }
 }
 
-function planStart(args: unknown, context: ToolContext): ToolResult {
+function planStart(processes: BackgroundProcesses, args: unknown, context: ToolContext): ToolResult {
   if (context.workspaceRoots.length === 0) return toolError('No workspace folder is open, so there is nowhere to run a command.')
   const command = stringArg(args, 'command')?.trim()
   if (!command) return toolError('ys_process start requires a "command" string, e.g. {"action": "start", "command": "npm run dev"}.')
@@ -70,10 +70,24 @@ function planStart(args: unknown, context: ToolContext): ToolResult {
   if (!where.ok) return where.error
   const escaped = packageJsonEscapeError(command, where.cwd, context.workspaceRoots, 'ys_process start')
   if (escaped) return escaped
+  // A second dev server only fights the first for its port (and its window).
+  const same = processes.runningSame(command, where.cwd)
+  if (same) {
+    return toolError(
+      `${same.id} is already running this${same.url ? ` at ${same.url}` : ''}${same.pid ? ` (pid ${same.pid})` : ''}. ` +
+        `Use it (ys_process {"action":"output","id":"${same.id}"}), or stop it first to restart it.`,
+    )
+  }
   const label = describeWorkspacePath(context.workspaceRoots, where.cwd)
-  const pending: PendingCommand = { command, cwd: where.cwd, label, background: true }
+  const rawPort = (args as { debug_port?: unknown } | null)?.debug_port
+  const debugPort = rawPort === undefined || rawPort === null ? null : Number(rawPort)
+  if (debugPort !== null && !(Number.isInteger(debugPort) && debugPort >= 1024 && debugPort < 65536)) {
+    return toolError('"debug_port" is a port number from 1024 up, e.g. 9222.')
+  }
+  const pending: PendingCommand = { command, cwd: where.cwd, label, background: true, ...(debugPort !== null ? { debugPort } : {}) }
+  const debugNote = debugPort !== null ? ` Its web view's DevTools will listen on 127.0.0.1:${debugPort}: ys_check_page {"target": "app:${debugPort}"}.` : ''
   return toolOk(
-    `Proposed background command (awaits your approval):\n\n  ${command}\n\nin ${label}. It will NOT start until you approve it.`,
+    `Proposed background command (awaits your approval):\n\n  ${command}\n\nin ${label}. It will NOT start until you approve it.${debugNote}`,
     `ys_process start — ${command.slice(0, 60)} (pending approval)`,
     false,
     undefined,
@@ -84,9 +98,20 @@ function planStart(args: unknown, context: ToolContext): ToolResult {
 async function readOutput(processes: BackgroundProcesses, args: unknown): Promise<ToolResult> {
   const id = stringArg(args, 'id')
   if (!id) return toolError('ys_process output requires an "id", e.g. {"action": "output", "id": "p1"}.')
-  const waitS = Number((args as { wait_s?: unknown })?.wait_s ?? 0)
+  const untilText = stringArg(args, 'until')?.trim() || null
+  let until: RegExp | undefined
+  if (untilText) {
+    // "ready|error" reads as alternatives; anything else that is not a valid
+    // pattern is matched as plain text.
+    try {
+      until = new RegExp(untilText, 'i')
+    } catch {
+      until = new RegExp(untilText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+    }
+  }
+  const waitS = Number((args as { wait_s?: unknown })?.wait_s ?? (until ? 30 : 0))
   const all = (args as { all?: unknown })?.all === true
-  const read = await processes.output(id, { waitMs: Number.isFinite(waitS) ? waitS * 1000 : 0, all })
+  const read = await processes.output(id, { waitMs: Number.isFinite(waitS) ? waitS * 1000 : 0, all, ...(until ? { until } : {}) })
   if (!read) {
     const known = processes.list().map((p) => p.id).join(', ')
     return toolError(`There is no background process "${id}".${known ? ` Known: ${known}.` : ' None has been started.'}`)
@@ -94,8 +119,14 @@ async function readOutput(processes: BackgroundProcesses, args: unknown): Promis
   const state = read.process.running ? 'running' : `exited with code ${read.process.exitCode ?? 'none'}`
   const missed = read.missed > 0 ? `\n[${read.missed.toLocaleString('en-US')} older characters were no longer kept]` : ''
   const text = redactUrlCredentials(read.text.trimEnd())
+  const waited =
+    read.matched === true
+      ? ` "${untilText}" appeared.`
+      : read.matched === false
+        ? ` "${untilText}" did not appear${read.process.running ? ` within ${waitS}s` : ' before it ended'}.`
+        : ''
   return toolOk(
-    `${id} (${read.process.command}) is ${state}.${missed}\n${text ? `--- output ---\n${capHeadTail(text, OUTPUT_CAP_CHARS)}` : '(no new output)'}`,
+    `${id} (${read.process.command}) is ${state}.${waited}${missed}\n${text ? `--- output ---\n${capHeadTail(text, OUTPUT_CAP_CHARS)}` : '(no new output)'}`,
     `ys_process output — ${id} ${state}`,
   )
 }
@@ -124,17 +155,19 @@ export function createProcessTool(processes: BackgroundProcesses): Tool {
     definition: {
       name: assertWorkspaceToolName(PROCESS_TOOL),
       description:
-        'Your processes. "start" proposes a background command, e.g. a dev server (approved first; id p1); ' +
-        '"output" reads its new output; "list" shows all you started, with pids; "stop" ends one and its children.',
+        'Your processes. start: a background command, e.g. a dev server (approved first; id p1). ' +
+        'output: its new output (wait_s/until wait for more). list: all you started, with pids. stop: one and its children.',
       inputSchema: {
         type: 'object',
         properties: {
           action: { type: 'string', enum: [...ACTIONS] },
           command: { type: 'string', description: 'start: e.g. "npm run dev".' },
-          cwd: { type: 'string', description: 'start: optional workspace directory.' },
+          cwd: { type: 'string', description: 'start: workspace directory.' },
+          debug_port: { type: 'number', description: 'start: WebView2 DevTools port, for ys_check_page.' },
           id: { type: 'string', description: 'e.g. "p1"; stop also "c1".' },
-          wait_s: { type: 'number', description: 'output: seconds to wait for new output (max 30).' },
-          all: { type: 'boolean', description: 'output: all kept output, not only new.' },
+          wait_s: { type: 'number', description: 'max 60' },
+          until: { type: 'string', description: 'e.g. "ready|error"' },
+          all: { type: 'boolean', description: 'output: all kept, not only new.' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -142,7 +175,7 @@ export function createProcessTool(processes: BackgroundProcesses): Tool {
     },
     async execute(args: unknown, context: ToolContext): Promise<ToolResult> {
       const action = stringArg(args, 'action')
-      if (action === 'start') return planStart(args, context)
+      if (action === 'start') return planStart(processes, args, context)
       if (action === 'output') return readOutput(processes, args)
       if (action === 'stop') return stop(processes, args)
       if (action === 'list') return toolOk(formatProcessList(processes.records()), `ys_process list — ${processes.records().filter((r) => r.running).length} running`)

@@ -354,3 +354,14 @@ describe('text handed back to the composer', () => {
     assert.equal(s.composerText, 'two\n\nthree')
   })
 })
+
+describe('running processes', () => {
+  test('the host list replaces the last one', () => {
+    let state = initialViewState()
+    assert.deepEqual(state.running, [])
+    state = applyHostMessage(state, { type: 'processes', running: [{ id: 'p1', command: 'npm run dev', url: 'http://localhost:5175/' }] })
+    assert.equal(state.running[0]!.id, 'p1')
+    state = applyHostMessage(state, { type: 'processes', running: [] })
+    assert.deepEqual(state.running, [])
+  })
+})

@@ -40,6 +40,44 @@ import {
   type ToolResult,
 } from './types.ts'
 import { PathScopeError, resolveWithinWorkspace, describeWorkspacePath } from './workspace-path.ts'
+import { MAX_SCRIPT_CHARS, scriptCommand, type ScriptLanguage } from './run-script.ts'
+
+/**
+ * A command that is nothing but `node -e "<code>"` or `python -c "<code>"`,
+ * as its code. cmd.exe has no quoting a model writes correctly: the inner
+ * quotes of `node -e "console.log(\"hi\")"` reach node mangled, so it fails
+ * on Windows however it is retried ("cmd.exe quoting is the sharp edge",
+ * Qwen in Redstart-Blueprints, 2026-12-15). Run as a ys_run_script script
+ * instead, the code goes in on stdin with no shell in between.
+ *
+ * The code is read as bash would (what the model meant): inside "…", \" \\ \$
+ * and \` are the escaped character; inside '…' everything is literal. Null
+ * for anything else (a pipe after it, arguments after it, another program),
+ * which runs as written.
+ */
+export function inlineScript(command: string): { language: ScriptLanguage; code: string } | null {
+  const m = /^(node|python3?|py)(?:\.exe)?\s+(-e|--eval|-c)\s+([\s\S]+)$/i.exec(command.trim())
+  if (!m) return null
+  const program = m[1]!.toLowerCase()
+  const language: ScriptLanguage = program === 'node' ? 'node' : 'python'
+  if ((language === 'node') !== (m[2] !== '-c')) return null
+  const arg = m[3]!
+  let code: string
+  if (/^"[\s\S]*"$/.test(arg) && arg.length >= 2) {
+    const inner = arg.slice(1, -1)
+    // An unescaped " inside means more than one argument: not ours to guess.
+    if (/(^|[^\\])(\\\\)*"/.test(inner)) return null
+    code = inner.replace(/\\(["\\$`])/g, '$1')
+  } else if (/^'[^']*'$/.test(arg)) {
+    code = arg.slice(1, -1)
+  } else if (!/[\s"'|&<>]/.test(arg)) {
+    code = arg
+  } else {
+    return null
+  }
+  if (!code.trim() || code.length > MAX_SCRIPT_CHARS) return null
+  return { language, code }
+}
 
 export const runCommandTool: Tool = {
   definition: {
@@ -113,9 +151,32 @@ export const runCommandTool: Tool = {
     }
     const escaped = packageJsonEscapeError(trimmed, cwd, context.workspaceRoots, 'ys_run_command')
     if (escaped) return escaped
-    const pending: PendingCommand = { command: trimmed, cwd, label }
     const timeoutS = Number((args as { timeout_s?: unknown })?.timeout_s)
-    if (Number.isFinite(timeoutS) && timeoutS > 0) pending.timeoutMs = Math.round(timeoutS * 1000)
+    const timeoutMs = Number.isFinite(timeoutS) && timeoutS > 0 ? Math.round(timeoutS * 1000) : undefined
+
+    // cmd.exe would mangle the code's quotes: run it as a script (stdin).
+    const inline = process.platform === 'win32' ? inlineScript(trimmed) : null
+    if (inline) {
+      const scriptPending: PendingCommand = {
+        command: scriptCommand(inline.language, 'win32'),
+        cwd,
+        label,
+        stdin: inline.code,
+        script: inline.language,
+        ...(timeoutMs ? { timeoutMs } : {}),
+      }
+      return toolOk(
+        `Proposed ${inline.language === 'node' ? 'Node' : 'Python'} script (awaits your approval). ` +
+          `\`${trimmed.split(/\s/)[0]} ${trimmed.split(/\s+/)[1]}\` would lose its quotes in cmd.exe, so the code runs as a ` +
+          `ys_run_script script instead (stdin, no shell quoting), in ${label}. Next time call ys_run_script directly.`,
+        `ys_run_command — run as a ${inline.language} script (pending approval)`,
+        false,
+        undefined,
+        scriptPending,
+      )
+    }
+
+    const pending: PendingCommand = { command: trimmed, cwd, label, ...(timeoutMs ? { timeoutMs } : {}) }
 
     return toolOk(
       `Proposed command (awaits your approval):\n\n  ${trimmed}\n\n` +

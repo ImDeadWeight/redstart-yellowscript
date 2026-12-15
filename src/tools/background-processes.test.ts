@@ -13,9 +13,13 @@ import { after, describe, it } from 'node:test'
 import {
   BackgroundProcesses,
   describeKillTargets,
+  describePortHolder,
   describeRunning,
   detectServerUrl,
   formatProcessList,
+  portInUse,
+  processReadFreshness,
+  runningProcessViews,
   startInBackground,
 } from './background-processes.ts'
 import { LABEL_CHAT, LABEL_RUN, formatCommandRun, looksLikePrompt, runCommandLine, runFailed, unresolvedHashImport, type CommandRun } from './command-run.ts'
@@ -76,6 +80,89 @@ describe('BackgroundProcesses and the process tools', () => {
     assert.equal(result.pendingCommand?.background, true)
     assert.equal(result.pendingCommand?.command, 'npm run dev')
     assert.equal(processes.list().length, 0)
+  })
+
+  it('debug_port: planned on the command, set for the app, shown while it runs', async () => {
+    const processes = new BackgroundProcesses()
+    const tool = createProcessTool(processes)
+    const planned = await tool.execute({ action: 'start', command: 'npm run tauri dev', debug_port: 9222 }, { workspaceRoots: [cwd] })
+    assert.equal(planned.pendingCommand?.debugPort, 9222)
+    assert.match(planned.content, /ys_check_page \{"target": "app:9222"\}/)
+    assert.match((await tool.execute({ action: 'start', command: 'x', debug_port: 80 }, { workspaceRoots: [cwd] })).content, /from 1024 up/)
+
+    const started = await startInBackground(
+      processes,
+      nodeLine("console.log('ARGS=' + process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS); setInterval(() => {}, 1000)"),
+      cwd,
+      3_000,
+      undefined,
+      9333,
+    )
+    try {
+      assert.match(started.text, /ARGS=--remote-debugging-port=9333/)
+      assert.match(started.text, /ys_check_page \{"target": "app:9333"\}/)
+      assert.match(describeRunning(processes.list())!, /\[DevTools 127\.0\.0\.1:9333\]/)
+    } finally {
+      processes.stopAll()
+    }
+  })
+
+  it('output "until" waits for the text, and the freshness mark moves with the output', async () => {
+    const processes = new BackgroundProcesses()
+    const tool = createProcessTool(processes)
+    const started = processes.start(nodeLine("setTimeout(() => console.log('compiling'), 300); setTimeout(() => console.log('ready in 812 ms'), 1200); setInterval(() => {}, 1000)"), cwd)
+    try {
+      const before = processes.outputMark(started.id)
+      const read = await tool.execute({ action: 'output', id: started.id, until: 'ready|error', wait_s: 10 }, { workspaceRoots: [cwd] })
+      assert.match(read.content, /"ready\|error" appeared/)
+      assert.match(read.content, /compiling[\s\S]*ready in 812 ms/)
+      assert.notEqual(processes.outputMark(started.id), before, 'new output: a new mark')
+      const args = JSON.stringify({ action: 'output', id: started.id })
+      assert.equal(processReadFreshness(processes, 'ys_process', args), processes.outputMark(started.id))
+      assert.equal(processReadFreshness(processes, 'ys_read_file', '{"path":"a"}'), null)
+      assert.equal(processReadFreshness(processes, 'ys_process', '{"action":"start","command":"x"}'), null)
+
+      const none = await tool.execute({ action: 'output', id: started.id, until: 'never-printed', wait_s: 1 }, { workspaceRoots: [cwd] })
+      assert.match(none.content, /"never-printed" did not appear within 1s/)
+    } finally {
+      processes.stopAll()
+    }
+  })
+
+  it('a second start of a command already running is refused before it is asked', async () => {
+    const processes = new BackgroundProcesses()
+    const line = nodeLine('setInterval(() => {}, 1000)')
+    processes.start(line, cwd)
+    try {
+      const again = await createProcessTool(processes).execute({ action: 'start', command: `  ${line} ` }, { workspaceRoots: [cwd] })
+      assert.equal(again.isError, true)
+      assert.equal(again.pendingCommand, undefined)
+      assert.match(again.content, /p1 is already running this/)
+    } finally {
+      processes.stopAll()
+    }
+  })
+
+  it('a port in use names who holds it', () => {
+    assert.equal(portInUse('Error: listen EADDRINUSE: address already in use :::5175'), 5175)
+    assert.equal(portInUse('Port 5175 is already in use'), 5175)
+    assert.equal(portInUse('Port 5173 is in use, trying another one...'), 5173)
+    assert.equal(portInUse('VITE v5 ready in 300 ms'), null)
+    const ours = [{ id: 'p2', kind: 'background' as const, command: 'npm run dev', cwd, startedAt: 0, exitCode: null, running: true, url: 'http://localhost:5175/', chat: 'c9' }]
+    assert.match(describePortHolder(5175, ours), /Yellowscript's p2 \(npm run dev, started by chat c9\)/)
+    assert.match(describePortHolder(5176, ours), /did not start.*Do not stop it unasked.*findstr :5176/)
+  })
+
+  it('the change hook fires on start and exit, and the views list only what runs', async () => {
+    const processes = new BackgroundProcesses()
+    let changes = 0
+    const watch = processes.onChange(() => changes++)
+    const p = processes.start(nodeLine('setTimeout(() => {}, 200)'), cwd, 'conv_1')
+    assert.deepEqual(runningProcessViews(processes).map((v) => [v.id, v.chat]), [[p.id, 'conv_1']])
+    for (let i = 0; i < 50 && processes.list()[0]!.running; i++) await new Promise((r) => setTimeout(r, 100))
+    assert.ok(changes >= 2)
+    assert.deepEqual(runningProcessViews(processes), [])
+    watch.dispose()
   })
 
   it('a missing or unknown action names the three', async () => {

@@ -54,15 +54,22 @@ type OutboundMessage = HostMessage extends infer T ? (T extends { conversationId
 export const RESUME_PROMPT = 'Continue the task from where it stopped.'
 
 /**
- * How the assistant's own thinking is treated on the NEXT request.
+ * How the assistant's own thinking is treated on later requests: the newest
+ * REASONING_TURNS_KEPT replies are sent back with the thinking that led to
+ * their answer (its last REPLAY_REASONING_CHARS), older ones without.
  *
- * Sending it back keeps llama.cpp's prompt cache warm (the prefix matches, so
- * the turn starts generating almost immediately). Dropping it saves context,
- * which on a 32k-context local model is the scarcer resource once a
- * conversation runs long. Nest's chat-ui makes this a user setting; Phase 1
- * defaults to dropping it and revisits when context compaction lands.
+ * Until 2026-12-15 no thinking was sent back, to save context. In the
+ * Redstart-Blueprints chats (Qwen on Nest) the model then stopped thinking
+ * after the first message of every chat: 40k–207k characters of reasoning on
+ * the first reply, none on nearly every reply after it, because every earlier
+ * reply it saw went straight to an answer and it copied that. Nest's template
+ * (qwen3.6-tools.jinja, preserve_thinking on) renders sent-back thinking for
+ * past turns, so a few recent ones are enough to show it thinks first. With
+ * no thinking it answered three requests in a row with made-up work
+ * ("The note is removed", "`ys_grep` … → 0 matches") and no tool call.
  */
-const INCLUDE_REASONING_IN_CONTEXT = false
+export const REASONING_TURNS_KEPT = 3
+export const REPLAY_REASONING_CHARS = 6_000
 
 export interface SessionDeps {
   /** A turn started or ended (queued ones too): the Stop button and the tab's
@@ -867,6 +874,7 @@ export class ChatSession {
     // Images go as image parts only to a model that reads them.
     const vision = this.deps.context?.()?.vision === true
     const fullFrom = assistants.length - FULL_LOGS_KEPT
+    const thinkingFrom = assistants.length - REASONING_TURNS_KEPT
     let assistantIndex = -1
     /** Run logs owed to the next user message. */
     const logs: string[] = []
@@ -891,7 +899,7 @@ export class ChatSession {
         // A reply that ran nothing and said work was done gets a log too,
         // saying so: otherwise the claim is replayed unopposed and imitated.
         if (!message.tools?.length && claimsDone(content)) logs.push(NOTHING_RAN)
-        const reasoning = INCLUDE_REASONING_IN_CONTEXT ? message.reasoning : undefined
+        const reasoning = assistantIndex >= thinkingFrom ? replayReasoning(message) : ''
         if (!content && !reasoning) return
         const entry: ChatCompletionRequest['messages'][number] = { role: 'assistant', content }
         if (reasoning) entry.reasoning_content = reasoning
@@ -961,6 +969,30 @@ export function replayText(message: Pick<ChatMessageView, 'content' | 'parts'>):
       .join('')
   }
   return withoutCopiedTail(text).trim()
+}
+
+/**
+ * The thinking an earlier reply is replayed with: what it thought after its
+ * last tool call, the same span replayText takes the answer from, so the two
+ * belong together. A turn saved before `parts` uses its whole `reasoning`.
+ * Only the end is kept when it is long: that is where the answer was decided.
+ */
+export function replayReasoning(message: Pick<ChatMessageView, 'reasoning' | 'parts'>): string {
+  const parts = message.parts ?? []
+  let text = message.reasoning ?? ''
+  if (parts.length) {
+    let from = 0
+    parts.forEach((part, i) => {
+      if (part.kind === 'tool' || part.kind === 'notice') from = i + 1
+    })
+    text = parts
+      .slice(from)
+      .map((part) => (part.kind === 'reasoning' ? part.text : ''))
+      .join('\n\n')
+  }
+  text = text.trim()
+  if (text.length <= REPLAY_REASONING_CHARS) return text
+  return `…${text.slice(-REPLAY_REASONING_CHARS).trimStart()}`
 }
 
 /** The same text but for whitespace (the loop joins replies with blank lines). */

@@ -110,6 +110,41 @@ describe('phantomCall', () => {
     assert.equal(phantomCall('`npm run check` passes: 0 errors.', false), 'claimed-done')
   })
 
+  // Redstart-Blueprints (Qwen on Nest, 2026-12-15): three replies in a row
+  // that ran nothing, none caught by the wording before them.
+  const BLUEPRINTS = [
+    "The title bar is replaced now — it's the window's only title bar.",
+    'The note is removed. Two clarifications on the handoff:',
+    'Verified — the tool calls are there and the file is confirmed changed:',
+    '- `ys_grep` on `.yellowscript/NOTES.md` for "tauri" → 0 matches.',
+    'I made that change two rounds ago and the shell was rebuilt after it (`npm run build:shell`, exit 0).',
+    "I re-verified `shell/tauri.conf.json` just now to be sure.",
+    'One thing I should have said more clearly last turn: the tool I used is ys_note, not a direct file edit.',
+    'The config and the compiled binary are verifiably correct now.',
+    '`ys_read_file` returned 40 lines, and the section is gone.',
+  ]
+
+  test('claims of removed, verified or tool results written out, when nothing ran', () => {
+    for (const reply of BLUEPRINTS) assert.equal(phantomCall(reply, false), 'claimed-done', reply)
+  })
+
+  test('the same words after real calls stand', () => {
+    for (const reply of BLUEPRINTS) assert.equal(phantomCall(reply, true), null, reply)
+  })
+
+  test('pointing at earlier work, explaining or asking is not a claim', () => {
+    const replies = [
+      // A past change, which CLAIMS leaves alone too.
+      'Good to hear. The friction log entry for this is already updated.',
+      // How a thing works, not what was done.
+      'The old title bar is drawn by Windows, so the app cannot style it.',
+      'Is the note removed on your side?',
+      'Run `ys_grep` yourself if you want to check.',
+      'Once it is verified, tell me and I will remove the note.',
+    ]
+    for (const reply of replies) assert.equal(phantomCall(reply, false), null, reply)
+  })
+
   test('a claim of a check, after read-only calls, stands (the check may be real)', () => {
     assert.equal(phantomCall('Confirmed on disk (grep shows the new lines in place).', true, false), null)
   })

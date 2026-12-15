@@ -4,7 +4,17 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { ChatSession, RESUME_PROMPT, SAID_REPLAY_NOTE, outputTail, recoveryLine, type SessionDeps } from './session.ts'
+import {
+  ChatSession,
+  REASONING_TURNS_KEPT,
+  REPLAY_REASONING_CHARS,
+  RESUME_PROMPT,
+  SAID_REPLAY_NOTE,
+  outputTail,
+  recoveryLine,
+  replayReasoning,
+  type SessionDeps,
+} from './session.ts'
 import { STAGNATION_OFF } from '../agent/loop.ts'
 import { applyHostMessage, initialViewState } from '../webview/view-model.ts'
 import { BackgroundProcesses } from '../tools/background-processes.ts'
@@ -242,9 +252,10 @@ describe('ChatSession — request construction', () => {
     ])
   })
 
-  test('does not send reasoning back as context', async () => {
-    // Context is the scarce resource on a 32k local model; the thinking of a
-    // previous turn is the first thing worth spending it on elsewhere.
+  test('sends the thinking of recent turns back, so the model keeps thinking first', async () => {
+    // Without it the model stopped thinking after a chat's first message
+    // (Redstart-Blueprints, 2026-12-15): every earlier reply it saw went
+    // straight to an answer, and it copied that.
     h.respond(async () => emptyResult({ content: 'answer', reasoning: 'long deliberation' }))
     await h.session.send('one')
     h.respond(says('next'))
@@ -252,7 +263,46 @@ describe('ChatSession — request construction', () => {
 
     const assistant = h.lastRequest.messages.find((m) => m.role === 'assistant')
     assert.equal(assistant?.content, 'answer')
-    assert.equal(assistant?.reasoning_content, undefined)
+    assert.equal(assistant?.reasoning_content, 'long deliberation')
+  })
+
+  test(`only the newest ${REASONING_TURNS_KEPT} turns keep their thinking`, async () => {
+    for (let i = 1; i <= REASONING_TURNS_KEPT + 1; i++) {
+      h.respond(async () => emptyResult({ content: `answer ${i}`, reasoning: `thought ${i}` }))
+      await h.session.send(`ask ${i}`)
+    }
+    h.respond(says('next'))
+    await h.session.send('last')
+
+    const assistants = h.lastRequest.messages.filter((m) => m.role === 'assistant')
+    assert.deepEqual(
+      assistants.map((m) => m.reasoning_content),
+      [undefined, ...Array.from({ length: REASONING_TURNS_KEPT }, (_, i) => `thought ${i + 2}`)],
+    )
+  })
+})
+
+describe('replayReasoning', () => {
+  test('the thinking after the last tool call, the span the answer is replayed from', () => {
+    const parts = [
+      { kind: 'reasoning' as const, text: 'which file?' },
+      { kind: 'tool' as const, callId: 't1' },
+      { kind: 'reasoning' as const, text: 'the read shows the bug' },
+      { kind: 'text' as const, text: 'Fixed.' },
+    ]
+    assert.equal(replayReasoning({ parts }), 'the read shows the bug')
+  })
+
+  test('a turn saved before parts uses its whole reasoning', () => {
+    assert.equal(replayReasoning({ reasoning: '  all of it  ' }), 'all of it')
+  })
+
+  test('long thinking keeps its end, where the answer was decided', () => {
+    const long = `${'a'.repeat(REPLAY_REASONING_CHARS)}THE END`
+    const kept = replayReasoning({ reasoning: long })
+    assert.ok(kept.startsWith('…'))
+    assert.ok(kept.endsWith('THE END'))
+    assert.equal(kept.length, REPLAY_REASONING_CHARS + 1)
   })
 })
 

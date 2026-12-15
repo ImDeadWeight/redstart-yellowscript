@@ -313,7 +313,7 @@ describe('processes Yellowscript can name', () => {
     const show = nodeLine(`console.log(process.env.${LABEL_RUN} + ' ' + process.env.${LABEL_CHAT} + ' ' + (process.env.CI ?? 'none'))`)
     const processes = new BackgroundProcesses()
     const labelled = await processes.run({ command: show, cwd, chat: 'conv_1', nonInteractive: true })
-    const expectedCi = process.env.CI ?? '1'
+    const expectedCi = process.env.CI ?? 'true'
     assert.equal(labelled.stdout.trim(), `c1 conv_1 ${expectedCi}`)
     assert.match(formatCommandRun(labelled).split('\n')[0]!, /^Exit code 0 · \d+\.\ds · c1 \(pid \d+\)$/)
     const plain = await processes.run({ command: show, cwd })

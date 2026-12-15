@@ -53,7 +53,7 @@ export interface CommandGateDeps {
   decide?: (pending: PendingCommand, allowed: readonly string[]) => CommandDecision
   /** The conversation running it: labels its processes. */
   conversationId?: string
-  /** Run one-shot commands with CI=1 so CLIs skip their prompts. */
+  /** Run one-shot commands with CI=true so CLIs skip their prompts. */
   nonInteractive?: () => boolean
   /** "Always allow reading <folder>": add it to extraReadRoots, the folders
    *  the read tools and read-only commands may read. */

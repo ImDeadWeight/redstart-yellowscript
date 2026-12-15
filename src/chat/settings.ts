@@ -114,7 +114,7 @@ export const SETTINGS: readonly SettingDescriptor[] = [
   {
     key: 'commands.nonInteractive',
     group: 'Commands',
-    label: 'Run commands with CI=1',
+    label: 'Run commands with CI=true',
     description: 'Most tools then skip their prompts and test runners skip watch mode. Background commands never get it.',
     kind: 'boolean',
     defaultValue: true,

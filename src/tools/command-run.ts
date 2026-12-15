@@ -250,8 +250,11 @@ export interface RunOptions {
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void
   /** Labels the process and everything it starts (see LABEL_RUN). */
   label?: ProcessLabel
-  /** Set CI=1 (unless the environment already sets CI), which makes most
-   *  CLIs skip their prompts and test runners skip watch mode. */
+  /** Set CI=true (unless the environment already sets CI), which makes most
+   *  CLIs skip their prompts and test runners skip watch mode. "true", not
+   *  "1": the Tauri CLI reads CI into its --ci flag and takes only true or
+   *  false, so CI=1 failed every `tauri build` (Redstart-Blueprints,
+   *  2026-12-15). Tools that only check that CI is set read either. */
   nonInteractive?: boolean
   /** Quiet time before a prompt-like last line counts as waiting for input;
    *  0 turns the check off. Default INPUT_WAIT_MS. */
@@ -343,7 +346,7 @@ export function runCommandLine(options: RunOptions): Promise<CommandRun> {
   const inputWaitMs = options.inputWaitMs ?? INPUT_WAIT_MS
   const started = Date.now()
   const env = {
-    ...(options.nonInteractive && process.env.CI === undefined ? { CI: '1' } : {}),
+    ...(options.nonInteractive && process.env.CI === undefined ? { CI: 'true' } : {}),
     ...(options.label ? labelEnv(options.label) : {}),
     ...options.env,
   }

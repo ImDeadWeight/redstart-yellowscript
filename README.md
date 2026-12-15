@@ -130,7 +130,7 @@ Chats are saved per workspace.
 | `redstartYellowscript.agent.maxTurns` | `40` | Model round trips per message before asking whether to go on (5–500). |
 | `redstartYellowscript.commands.builtInSafe` | `true` | Run read-only commands (`git status`, `dir`, `rg`) without asking. |
 | `redstartYellowscript.commands.autoRunProjectChecks` | `true` | Run the project's test, build and lint scripts, and a dev server, without asking. |
-| `redstartYellowscript.commands.nonInteractive` | `true` | Run one-shot commands with `CI=1`, so tools skip their prompts and test runners skip watch mode. |
+| `redstartYellowscript.commands.nonInteractive` | `true` | Run one-shot commands with `CI=true`, so tools skip their prompts and test runners skip watch mode. |
 | `redstartYellowscript.allowedCommands` | `[]` | Command prefixes that run without asking in this workspace (`npm test`). Added by **Always allow**. |
 | `redstartYellowscript.extraReadRoots` | `[]` | Folders outside the workspace the read tools may read. |
 | `redstartYellowscript.approvedWriteTools` | `[]` | Write tools always allowed in this workspace. |

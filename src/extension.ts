@@ -37,6 +37,7 @@ import { createSessions, type Sessions } from './host/sessions.ts'
 import { createSurfaces, type Surfaces } from './host/surfaces.ts'
 import { createTasks, type Tasks } from './host/tasks.ts'
 import { createTooling, type Tooling } from './host/tooling.ts'
+import { createUpdater } from './host/updater.ts'
 import { NestClient } from './nest/client.ts'
 import { SecretCredentialStore, WorkspaceStateStore } from './storage.ts'
 import { AUTH_PROVIDER_ID, RedstartAuthProvider } from './ui/auth-provider.ts'
@@ -197,8 +198,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   chatView = view
   host = { output, statusBar, manager, conversations, connection, projects, tooling, tasks, sessions, surfaces, editorActions, chatView: view }
 
+  // Releases from GitHub, since Yellowscript is not on the Marketplace.
+  const updater = createUpdater({ context, log: output, running: () => sessions.running() })
+
   const command = (name: string, run: (...args: never[]) => unknown) => vscode.commands.registerCommand(`redstartYellowscript.${name}`, run)
   context.subscriptions.push(
+    ...updater.disposables,
     ...tooling.disposables,
     ...settings.disposables,
     output,
@@ -227,6 +232,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command('revertLastWrite', () => tasks.revertLastWrite()),
     command('revertLastTask', () => tasks.revertLastTask()),
     command('addSelection', () => editorActions.addSelection()),
+    command('checkForUpdates', () => updater.checkNow()),
     vscode.commands.registerCommand(FIX_DIAGNOSTIC_COMMAND, (uri: vscode.Uri, d: vscode.Diagnostic) => editorActions.fixDiagnostic(uri, d)),
     vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, editorActions.codeActions, {
       providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],

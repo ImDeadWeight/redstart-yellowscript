@@ -61,6 +61,11 @@
         "icon": "media/yellowscript.svg"
       },
       {
+        "command": "redstartYellowscript.checkForUpdates",
+        "title": "Check for Updates",
+        "category": "Yellowscript"
+      },
+      {
         "command": "redstartYellowscript.openSettings",
         "title": "Open Settings",
         "category": "Yellowscript",
@@ -204,6 +209,11 @@
             "type": "string"
           },
           "markdownDescription": "Folders outside the workspace that the read tools and read-only commands may read (never write). Added by **Always for this folder** when the model asks to read outside the workspace."
+        },
+        "redstartYellowscript.update.auto": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "About once a day, install a newer Yellowscript release from GitHub when there is one (its `.vsix`, checked against the `.sha256` published with it), then offer to reload the window. It never reloads by itself. **Yellowscript: Check for Updates** checks now."
         },
         "redstartYellowscript.scripts.sandbox": {
           "type": "boolean",

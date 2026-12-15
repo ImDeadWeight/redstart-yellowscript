@@ -241,6 +241,9 @@ export interface RunOptions {
   cwd: string
   /** Added to the environment (a hardened git line's GIT_TERMINAL_PROMPT=0). */
   env?: Record<string, string>
+  /** Start from this environment instead of Yellowscript's own: a sandboxed
+   *  script sees no tokens or keys (script-sandbox.ts sandboxEnv). */
+  cleanEnv?: Record<string, string>
   timeoutMs?: number
   signal?: AbortSignal
   /** Every chunk as it arrives, for a live view. */
@@ -260,11 +263,17 @@ export interface RunOptions {
   stdin?: string
 }
 
-export function spawnShell(command: string, cwd: string, env?: Record<string, string>, withStdin = false): ChildProcess {
+export function spawnShell(
+  command: string,
+  cwd: string,
+  env?: Record<string, string>,
+  withStdin = false,
+  base: NodeJS.ProcessEnv = process.env,
+): ChildProcess {
   return spawn(command, {
     cwd,
     shell: true,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: env ? { ...base, ...env } : base,
     windowsHide: true,
     // Its own process group on POSIX, so killTree can end the whole tree.
     detached: process.platform !== 'win32',
@@ -341,7 +350,7 @@ export function runCommandLine(options: RunOptions): Promise<CommandRun> {
   return new Promise((resolve) => {
     let child: ChildProcess
     try {
-      child = spawnShell(options.command, options.cwd, Object.keys(env).length ? env : undefined, options.stdin !== undefined)
+      child = spawnShell(options.command, options.cwd, Object.keys(env).length ? env : undefined, options.stdin !== undefined, options.cleanEnv ?? process.env)
       options.onSpawn?.(child)
       if (options.stdin !== undefined && child.stdin) {
         // A program that exits before reading it all closes the pipe: that is

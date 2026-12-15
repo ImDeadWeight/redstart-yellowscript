@@ -103,6 +103,15 @@ export const SETTINGS: readonly SettingDescriptor[] = [
     defaultValue: true,
   },
   {
+    key: 'scripts.sandbox',
+    group: 'Commands',
+    label: 'Run Node scripts in a sandbox without asking',
+    description:
+      'A Node script first runs where it cannot write files, start programs or see your tokens, and either reads the workspace or uses the network, never both. It asks only when it needs more. Python scripts always ask.',
+    kind: 'boolean',
+    defaultValue: true,
+  },
+  {
     key: 'commands.nonInteractive',
     group: 'Commands',
     label: 'Run commands with CI=1',

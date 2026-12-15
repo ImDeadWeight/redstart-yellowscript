@@ -2,6 +2,8 @@
   import type { ChatMessageView, ToolCardView } from '../../chat/protocol.ts'
   import { renderMarkdown } from '../markdown.ts'
   import ToolCard from './ToolCard.svelte'
+  import ReadGroup from './ReadGroup.svelte'
+  import { railItems } from '../tool-groups.ts'
   import TaskSummary from './TaskSummary.svelte'
   import ArtifactCards from './ArtifactCards.svelte'
   import Thought from './Thought.svelte'
@@ -87,6 +89,10 @@
   const empty = $derived(message.streaming === true && blocks.length === 0 && !message.content && !tools.length)
 </script>
 
+{#snippet toolStep(card: ToolCardView)}
+  <div class="step tool s-{card.status}" class:rejected={/ — rejected$/.test(card.summary ?? '')}><ToolCard {card} /></div>
+{/snippet}
+
 <article class="message {message.role}" class:pending={message.pending} class:streaming={message.streaming}>
   {#if message.role === 'user'}
     {#if message.workflow}
@@ -117,25 +123,29 @@
       {/if}
     {/if}
   {:else if message.parts}
+    <!-- Each block is a step: inside a .rail it gets a dot on the line. A
+         tool block is one step per call, reads in a row folded into one. -->
     {#snippet block(b: TurnBlock, inAnswer: boolean)}
       {#if b.kind === 'reasoning'}
-        <Thought text={b.text} live={message.streaming === true && b.key === lastKey} />
+        <div class="step thought"><Thought text={b.text} live={message.streaming === true && b.key === lastKey} /></div>
       {:else if b.kind === 'text'}
-        <Markdown text={b.text} narration={!inAnswer} cursor={message.streaming === true && b.key === lastKey} />
+        <div class="step text"><Markdown text={b.text} narration={!inAnswer} cursor={message.streaming === true && b.key === lastKey} /></div>
       {:else if b.kind === 'notice'}
-        <p class="notice" role="status"><Icon name="refresh" size={12} /><span>{b.text}</span></p>
+        <p class="step notice" role="status"><Icon name="refresh" size={12} /><span>{b.text}</span></p>
       {:else if b.kind === 'said'}
-        <div class="said" class:waiting={!b.delivered}>
+        <div class="step said" class:waiting={!b.delivered}>
           <span class="who">You, while it worked{b.delivered ? '' : ' · joins at its next step'}</span>
           <span class="said-text">{b.text}</span>
         </div>
       {:else}
-        <div class="tools">
-          {#each b.callIds as id (id)}
-            {@const card = cards.get(id)}
-            {#if card}<ToolCard {card} />{/if}
-          {/each}
-        </div>
+        {#each railItems(b.callIds, cards) as item (item.kind === 'call' ? item.id : item.key)}
+          {#if item.kind === 'group'}
+            <div class="step tool s-done"><ReadGroup label={item.label} preview={item.preview} cards={item.ids.flatMap((id) => cards.get(id) ?? [])} /></div>
+          {:else}
+            {@const card = cards.get(item.id)}
+            {#if card}{@render toolStep(card)}{/if}
+          {/if}
+        {/each}
       {/if}
     {/snippet}
     {#if split}
@@ -145,7 +155,7 @@
           Worked through {steps} step{steps === 1 ? '' : 's'} · {tools.length} tool{tools.length === 1 ? '' : 's'}{failed ? `, ${failed} failed` : ''}
         </button>
         {#if showWork}
-          <div class="work">
+          <div class="rail">
             {#each split.work as b (b.key)}{@render block(b, false)}{/each}
           </div>
         {/if}
@@ -160,7 +170,9 @@
           {hiddenLive} earlier step{hiddenLive === 1 ? '' : 's'}
         </button>
       {/if}
-      {#each liveBlocks as b (b.key)}{@render block(b, true)}{/each}
+      <div class="rail">
+        {#each liveBlocks as b (b.key)}{@render block(b, true)}{/each}
+      </div>
     {/if}
     {#if empty}
       <div class="working" aria-label="Working"><span></span><span></span><span></span></div>
@@ -173,19 +185,17 @@
       <Thought text={message.reasoning} live={message.streaming === true && !message.content} />
     {/if}
     {#if tools.length}
-      <div class="tools">
-        {#if grouped}
-          <button type="button" class="group" aria-expanded={showTools} onclick={() => (showTools = !showTools)}>
-            <Icon name={showTools ? 'chevron-down' : 'chevron-right'} size={12} />
-            Used {tools.length} tools{failed ? `, ${failed} failed` : ''}
-          </button>
-        {/if}
-        {#if !grouped || showTools}
-          {#each tools as card (card.callId)}
-            <ToolCard {card} />
-          {/each}
-        {/if}
-      </div>
+      {#if grouped}
+        <button type="button" class="group" aria-expanded={showTools} onclick={() => (showTools = !showTools)}>
+          <Icon name={showTools ? 'chevron-down' : 'chevron-right'} size={12} />
+          Used {tools.length} tools{failed ? `, ${failed} failed` : ''}
+        </button>
+      {/if}
+      {#if !grouped || showTools}
+        <div class="rail">
+          {#each tools as card (card.callId)}{@render toolStep(card)}{/each}
+        </div>
+      {/if}
     {/if}
     {#if message.content}
       <div class="body">{@html html}</div>
@@ -252,7 +262,6 @@
     border: 1px solid var(--ys-user-bubble-border);
     background: var(--ys-user-bubble);
   }
-  .tools { display: flex; flex-direction: column; gap: 3px; }
   .group {
     display: flex;
     align-items: center;
@@ -269,13 +278,59 @@
     opacity: 0.7;
   }
   .group:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
-  .work {
+  /* The work as a timeline: a line down the left, a dot per step coloured
+     by how it went. Tool rows are borderless, so the line and the dots carry
+     the structure; narration gets more room above it than a call does. */
+  .rail {
+    --rail-x: 5px;
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding-left: 8px;
-    border-left: 2px solid var(--vscode-panel-border, var(--vscode-widget-border));
+    gap: 2px;
+    padding-left: 16px;
   }
+  .rail::before {
+    content: '';
+    position: absolute;
+    left: var(--rail-x);
+    top: 8px;
+    bottom: 8px;
+    width: 1px;
+    background: var(--ys-card-border);
+  }
+  .rail > .step { position: relative; min-width: 0; }
+  .rail > .step::before {
+    content: '';
+    position: absolute;
+    left: calc(var(--rail-x) - 16px - 3px);
+    top: 0.62em;
+    width: 7px;
+    height: 7px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+    background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+    color: var(--vscode-descriptionForeground);
+  }
+  .rail > .step.tool.s-done::before {
+    color: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+    background: currentColor;
+  }
+  .rail > .step.tool.s-error::before {
+    color: var(--vscode-errorForeground);
+    background: currentColor;
+  }
+  .rail > .step.tool.rejected::before { color: var(--vscode-descriptionForeground); background: none; }
+  .rail > .step.tool.s-running::before {
+    color: var(--ys-accent);
+    background: currentColor;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .rail > .step.text { margin: 4px 0 2px; }
+  .rail > .step.text::before { color: var(--vscode-foreground); }
+  .rail > .step.thought::before { border-style: dotted; }
+  .rail > .step.notice::before, .rail > .step.said::before { color: var(--ys-accent); }
   .waiting { display: flex; align-items: center; gap: 6px; font-size: 0.85em; opacity: 0.6; }
   .streaming .body > :global(:last-child)::after {
     content: '▍';
@@ -286,6 +341,7 @@
   @media (prefers-reduced-motion: reduce) {
     .streaming .body > :global(:last-child)::after { animation: none; }
     .working span { animation: none; }
+    .rail > .step.tool.s-running::before { animation: none; }
   }
   .working { display: flex; gap: 4px; padding: 4px 0; }
   .working span {

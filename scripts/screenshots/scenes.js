@@ -1,6 +1,8 @@
 // Scenes for the README screenshots: each is the host messages one screen needs.
 // Everything happens in sample-workspace/Crestline (a cleaning-quote calculator).
-const V = 7 // PROTOCOL_VERSION
+// The webview drops an init whose version is not its own. shoot.mjs passes in
+// PROTOCOL_VERSION from src/chat/protocol.ts, so this cannot fall behind again.
+const V = window.PROTOCOL_VERSION
 const CID = 'c1'
 
 const connected = (extra = {}) => ({

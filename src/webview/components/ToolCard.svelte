@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { ToolCardView } from '../../chat/protocol.ts'
   import { argumentsPreview, commandView } from '../view-model.ts'
+  import { editView } from '../edit-view.ts'
+  import DiffCard from './DiffCard.svelte'
   import Icon from './Icon.svelte'
 
   let { card }: { card: ToolCardView } = $props()
@@ -25,6 +27,8 @@
   })
   /** Commands get a terminal view: the line in, how it ended, what it printed. */
   const command = $derived(commandView(card))
+  /** File edits get a diff view: the change, not the JSON that carried it. */
+  const edit = $derived(editView(card))
   const rejected = $derived(/ — rejected$/.test(card.summary ?? ''))
   /** "Exit code 0 · 1.2s" → "exit 0 · 1.2s"; anything else, its start. */
   const chip = $derived.by(() => {
@@ -43,18 +47,11 @@
   const onNest = $derived(!card.name.startsWith('ys_') && card.name !== 'ask_user' && card.name !== 'update_plan')
 </script>
 
-{#if command}
+{#if edit}
+<DiffCard {card} {edit} />
+{:else if command}
 <div class="card command {card.status}" class:rejected>
   <button type="button" class="head" aria-expanded={open} onclick={() => (open = !open)}>
-    <span class="status">
-      {#if card.status === 'running'}
-        <Icon name="spinner" size={12} label="running" />
-      {:else if card.status === 'error'}
-        <Icon name="alert" size={12} label="failed" />
-      {:else}
-        <Icon name="terminal" size={12} label="done" />
-      {/if}
-    </span>
     {#if command.read}
       <span class="cmd read">{command.command}</span>
     {:else}
@@ -81,15 +78,6 @@
 {:else}
 <div class="card {card.status}">
   <button type="button" class="head" aria-expanded={open} onclick={() => (open = !open)}>
-    <span class="status">
-      {#if card.status === 'running'}
-        <Icon name="spinner" size={12} label="running" />
-      {:else if card.status === 'error'}
-        <Icon name="alert" size={12} label="failed" />
-      {:else}
-        <Icon name="check" size={12} label="done" />
-      {/if}
-    </span>
     <span class="name">{label}</span>
     {#if preview}<span class="args">{preview}</span>{/if}
     {#if onNest}<span class="tag" title="Runs on the Nest">Nest</span>{/if}
@@ -114,8 +102,6 @@
     contain: layout paint;
     border-radius: 4px;
     font-size: 0.88em;
-    background: var(--ys-card);
-    border: 1px solid var(--ys-card-border);
   }
   .head {
     display: flex;
@@ -130,9 +116,7 @@
     border: none;
     cursor: pointer;
   }
-  .status { display: flex; opacity: 0.8; }
-  .done .status { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
-  .error .status { color: var(--vscode-errorForeground); }
+  .head:hover { background: var(--vscode-toolbar-hoverBackground); }
   .name { font-weight: 600; white-space: nowrap; }
   .args {
     flex: 1;
@@ -151,7 +135,7 @@
     color: var(--vscode-badge-foreground);
   }
   .tag.warn { background: var(--vscode-editorWarning-foreground); color: var(--vscode-editor-background); }
-  .summary { padding: 0 8px 4px 24px; opacity: 0.7; overflow-wrap: anywhere; }
+  .summary { padding: 0 8px 4px 6px; opacity: 0.7; overflow-wrap: anywhere; }
   .detail { padding: 0 6px 4px; }
   .detail .summary { padding: 4px 2px 0; }
   pre {
@@ -177,7 +161,6 @@
     padding: 0;
   }
   .cmd.read { font-family: inherit; opacity: 0.8; }
-  .done .status { color: var(--vscode-terminal-ansiGreen, var(--vscode-charts-green)); }
   .exit {
     padding: 0 5px;
     border-radius: 3px;
@@ -188,8 +171,8 @@
   }
   .error .exit { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
   .rejected { opacity: 0.6; }
-  .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 0 8px 4px 24px; font-size: 0.92em; opacity: 0.65; }
-  .running { padding: 0 8px 4px 24px; opacity: 0.6; font-style: italic; }
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 0 8px 4px 6px; font-size: 0.92em; opacity: 0.65; }
+  .running { padding: 0 8px 4px 6px; opacity: 0.6; font-style: italic; }
   .out {
     margin: 0 6px 6px;
     padding: 5px 8px;

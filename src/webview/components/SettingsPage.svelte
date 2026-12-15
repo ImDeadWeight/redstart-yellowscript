@@ -84,6 +84,13 @@
             <p class="desc" id="{id}-desc">
               {#each pieces(s.description) as piece, i (i)}{#if i % 2 === 1}<code>{piece}</code>{:else}{piece}{/if}{/each}
             </p>
+            {#if s.key === 'update.auto'}
+              <div class="action">
+                <button type="button" class="secondary" onclick={() => post({ type: 'checkForUpdates' })}>
+                  <Icon name="refresh" size={12} />Check now
+                </button>
+              </div>
+            {/if}
 
             {#if s.kind === 'number'}
               <input
@@ -156,6 +163,7 @@
 </Page>
 
 <style>
+  .action { margin-top: 6px; }
   .group { display: flex; flex-direction: column; gap: 6px; }
   h3 {
     margin: 4px 0 0;

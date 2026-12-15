@@ -396,6 +396,8 @@ export type WebviewMessage =
   | { type: 'createProject'; name: string }
   /** The Settings page: change one redstartYellowscript.* setting. The host checks `value` against the setting. */
   | { type: 'updateSetting'; key: string; value: unknown }
+  /** The settings page's Check now: the same as "Yellowscript: Check for Updates". */
+  | { type: 'checkForUpdates' }
   /** Run a workflow with its argument values. */
   | { type: 'runWorkflow'; name: string; args: Record<string, string> }
   /** Answer the open question (`id` is its QuestionView id); null skips it. */
@@ -666,6 +668,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | null {
       return typeof msg.turnId === 'string' && typeof msg.id === 'string' ? { type: 'openArtifact', turnId: msg.turnId, id: msg.id } : null
     case 'loadPage':
       return PAGE_NAMES.includes(msg.page as PageName) ? { type: 'loadPage', page: msg.page as PageName } : null
+    case 'checkForUpdates':
+      return { type: 'checkForUpdates' }
     case 'updateSetting':
       return typeof msg.key === 'string' && 'value' in msg ? { type: 'updateSetting', key: msg.key, value: msg.value } : null
     case 'linkProject':

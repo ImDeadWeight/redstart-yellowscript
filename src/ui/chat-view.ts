@@ -67,6 +67,7 @@ export interface ChatViewHandlers {
   onCreateProject: (from: Surface, name: string) => void
   onRunWorkflow: (from: Surface, name: string, args: Record<string, string>) => void
   onUpdateSetting: (from: Surface, key: string, value: unknown) => void
+  onCheckForUpdates: () => void
   onAnswer: (from: Surface, id: string, answer: AnswerView | null) => void
   onApprove: (from: Surface, id: string, choice: string) => void
   onOpenApprovalDiff: (from: Surface, id: string, index: number) => void
@@ -304,6 +305,9 @@ export class ChatViewProvider implements vscode.WebviewPanelSerializer {
         break
       case 'updateSetting':
         h.onUpdateSetting(from, message.key, message.value)
+        break
+      case 'checkForUpdates':
+        h.onCheckForUpdates()
         break
       case 'answer':
         h.onAnswer(from, message.id, message.answer)

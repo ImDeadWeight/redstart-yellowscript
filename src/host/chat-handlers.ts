@@ -111,6 +111,10 @@ export function chatViewHandlers(deps: ChatHandlersDeps): ChatViewHandlers {
     onUpdateSetting: (from, key, value) => {
       void deps.settings.update(from, key, value)
     },
+    // The command says what it found (up to date, installed, failed) itself.
+    onCheckForUpdates: () => {
+      void vscode.commands.executeCommand('redstartYellowscript.checkForUpdates')
+    },
     onLinkProject: (from, id) => {
       void projects.link(from, id)
     },

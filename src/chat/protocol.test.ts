@@ -74,3 +74,10 @@ describe('stopProcess', () => {
     assert.equal(parseWebviewMessage({ type: 'stopProcess' }), null)
   })
 })
+
+describe('checkForUpdates', () => {
+  test('the settings page Check now crosses with nothing else', () => {
+    assert.deepEqual(parseWebviewMessage({ type: 'checkForUpdates' }), { type: 'checkForUpdates' })
+    assert.deepEqual(parseWebviewMessage({ type: 'checkForUpdates', extra: 1 }), { type: 'checkForUpdates' })
+  })
+})

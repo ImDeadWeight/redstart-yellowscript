@@ -159,7 +159,7 @@ export const SETTINGS: readonly SettingDescriptor[] = [
     group: 'Interface',
     label: 'Update automatically',
     description:
-      'About once a day, install a newer Yellowscript release from GitHub when there is one, then offer to reload the window. It never reloads by itself. "Yellowscript: Check for Updates" checks now.',
+      'About once a day, install a newer Yellowscript release from GitHub when there is one, then offer to reload the window. It never reloads by itself. Check now, or "Yellowscript: Check for Updates", checks straight away.',
     kind: 'boolean',
     defaultValue: true,
   },

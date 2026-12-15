@@ -24,15 +24,6 @@
 
 <div class="card {card.status}" class:rejected={edit.outcome === 'rejected'}>
   <button type="button" class="head" aria-expanded={open} onclick={() => (open = !open)}>
-    <span class="status">
-      {#if card.status === 'running'}
-        <Icon name="spinner" size={12} label="running" />
-      {:else if card.status === 'error'}
-        <Icon name="alert" size={12} label="failed" />
-      {:else}
-        <Icon name="file" size={12} label="done" />
-      {/if}
-    </span>
     <span class="badge {single?.change ?? 'edit'}">{verb}</span>
     <span class="path" title={title}>{title}</span>
     {#if edit.everyOccurrence}<span class="tag" title="Replaces every occurrence in the file">all</span>{/if}
@@ -83,8 +74,6 @@
     contain: layout paint;
     border-radius: 4px;
     font-size: 0.88em;
-    background: var(--ys-card);
-    border: 1px solid var(--ys-card-border);
   }
   .rejected { opacity: 0.6; }
   .head {
@@ -100,9 +89,7 @@
     border: none;
     cursor: pointer;
   }
-  .status { display: flex; opacity: 0.8; }
-  .done .status { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
-  .error .status { color: var(--vscode-errorForeground); }
+  .head:hover { background: var(--vscode-toolbar-hoverBackground); }
   .path {
     flex: 1;
     min-width: 0;
@@ -145,7 +132,7 @@
   }
   .outcome.applied { color: var(--vscode-gitDecoration-addedResourceForeground, #73c991); border-color: currentColor; }
   .outcome.denied { color: var(--vscode-errorForeground); border-color: currentColor; }
-  .summary { padding: 0 8px 4px 24px; opacity: 0.7; overflow-wrap: anywhere; }
+  .summary { padding: 0 8px 4px 6px; opacity: 0.7; overflow-wrap: anywhere; }
   .summary.open { padding: 4px 2px 0; }
   .files { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 6px; }
   .file-head { display: flex; align-items: center; gap: 6px; padding-top: 4px; }

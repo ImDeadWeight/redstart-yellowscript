@@ -388,6 +388,30 @@ exception: `generate_image` asks every time here, past an Always allow, since
 it pauses the chat model for everyone while it draws. The logic is in
 `src/nest/approval.ts`.
 
+## Updates
+
+Yellowscript is not on the Marketplace, so VS Code never updates it; it
+updates itself from this repository's GitHub releases
+(`redstartYellowscript.update.auto`, on by default). About 20 seconds after
+a window opens, and then at most once every 20 hours across windows, it asks
+GitHub's API for the releases. If one is newer than the installed version
+(pre-releases included; `alpha.10` is newer than `alpha.9`), it downloads
+that release's `.vsix` and checks it against the `.sha256` beside it. It
+installs through VS Code's own install command, and offers **Reload Window**.
+It never reloads by itself, since that would stop a running chat.
+
+It refuses:
+
+- a release without exactly one `.vsix` and its `.sha256`;
+- a file not on `https://github.com`, or larger than 64 MB;
+- a download that does not match its checksum.
+
+The checksum comes from the same release, so it proves the download arrived
+whole and unaltered, not who built it: trust rests on who can publish
+releases to the repository. A development copy (F5) never updates itself.
+**Yellowscript: Check for Updates** checks now and says what it found. The
+steps are in `src/update/`, and the VS Code side in `src/host/updater.ts`.
+
 ## Known gaps
 
 - **The cache fix is not measured on the real model yet.** The tests check

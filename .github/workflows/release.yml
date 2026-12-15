@@ -94,6 +94,9 @@ jobs:
         id: vsix
         run: |
           file=$(ls *.vsix)
+          # The updater installs a release only when the .vsix matches this
+          # (src/update/releases.ts): a download that arrived whole.
+          sha256sum "${file}" | cut -d' ' -f1 > "${file}.sha256"
           echo "file=${file}" >> "$GITHUB_OUTPUT"
           echo "Packaged ${file} ($(du -h "${file}" | cut -f1))"
 
@@ -133,7 +136,7 @@ jobs:
           set -euo pipefail
           # Every alpha is a pre-release: it shows on the Releases page,
           # marked as such, and the newest is the one at the top.
-          gh release create "${TAG}" "${{ steps.vsix.outputs.file }}" \
+          gh release create "${TAG}" "${{ steps.vsix.outputs.file }}" "${{ steps.vsix.outputs.file }}.sha256" \
             --title "Yellowscript ${TAG}" \
             --generate-notes \
             --prerelease

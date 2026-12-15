@@ -82,7 +82,7 @@ describe('BackgroundProcesses and the process tools', () => {
     assert.equal(processes.list().length, 0)
   })
 
-  it('debug_port: planned on the command, set for the app, shown while it runs', async () => {
+  it('debug_port: planned on the command, set for the app, shown while it runs', { timeout: 60_000 }, async () => {
     const processes = new BackgroundProcesses()
     const tool = createProcessTool(processes)
     const planned = await tool.execute({ action: 'start', command: 'npm run tauri dev', debug_port: 9222 }, { workspaceRoots: [cwd] })
@@ -99,7 +99,11 @@ describe('BackgroundProcesses and the process tools', () => {
       9333,
     )
     try {
-      assert.match(started.text, /ARGS=--remote-debugging-port=9333/)
+      // Read until it appears: under a loaded machine node can take longer
+      // than the start's 3s to print.
+      const id = processes.list()[0]!.id
+      const out = await processes.output(id, { all: true, until: /ARGS=/, waitMs: 20_000 })
+      assert.match(out!.text, /ARGS=--remote-debugging-port=9333/, JSON.stringify({ out, list: processes.list(), started: started.text }))
       assert.match(started.text, /ys_check_page \{"target": "app:9333"\}/)
       assert.match(describeRunning(processes.list())!, /\[DevTools 127\.0\.0\.1:9333\]/)
     } finally {

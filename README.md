@@ -72,6 +72,12 @@ code --install-extension redstart-yellowscript-<version>.vsix --force
 Reload open windows (*Developer: Reload Window*). It needs VS Code 1.90 or
 later, and a Redstart Nest on your network or this machine.
 
+After that it updates itself: about once a day it installs a newer release
+from this repository's Releases page, once the `.vsix` matches the `.sha256`
+published with it, and offers to reload the window. It never reloads by
+itself, since that would stop a running chat. **Yellowscript: Check for
+Updates** checks now; `redstartYellowscript.update.auto: false` turns it off.
+
 ## First run
 
 1. Open a folder. The agent's tools work in the open workspace, and refuse
@@ -190,7 +196,10 @@ then comes back with `npm run sync:agent-core`.
 `X.Y.Z-alpha.N`, runs the whole check, packages the `.vsix`, pushes the bump
 to `main` with its tag (`vX.Y.Z-alpha.N`), and publishes a pre-release on the
 [Releases](https://github.com/ImDeadWeight/redstart-yellowscript/releases)
-page with the `.vsix` attached. Nothing is pushed unless the package built.
+page with the `.vsix` and its `.sha256` attached. Nothing is pushed unless
+the package built. Installed copies pick the release up within a day. A
+release without a `.sha256` (alpha.5 and earlier, or one made by hand) is
+never installed by the updater.
 To start a new minor or leave alpha, set the version by hand in a PR.
 
 ## Docs

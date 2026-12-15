@@ -155,6 +155,15 @@ export const SETTINGS: readonly SettingDescriptor[] = [
     defaultValue: true,
   },
   {
+    key: 'update.auto',
+    group: 'Interface',
+    label: 'Update automatically',
+    description:
+      'About once a day, install a newer Yellowscript release from GitHub when there is one, then offer to reload the window. It never reloads by itself. "Yellowscript: Check for Updates" checks now.',
+    kind: 'boolean',
+    defaultValue: true,
+  },
+  {
     key: 'editorButton',
     group: 'Interface',
     label: 'Editor title button',

@@ -20,6 +20,7 @@ const root = path.resolve(here, '../..')
 const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON ?? path.join(root, 'package.json'))
 const { chromium } = require('playwright')
 const { SETTINGS } = await import(pathToFileURL(path.join(root, 'src/chat/settings.ts')).href)
+const { PROTOCOL_VERSION } = await import(pathToFileURL(path.join(root, 'src/chat/protocol.ts')).href)
 
 const outDir = path.join(root, 'docs/screenshots')
 const harness = pathToFileURL(path.join(here, 'harness.html')).href
@@ -36,7 +37,7 @@ for (const name of only.length ? only : SCENES) {
   const page = await browser.newPage({ viewport: SIZE, deviceScaleFactor: 2 })
   page.on('console', (m) => { if (m.type() === 'error') console.log(`[${name}] console:`, m.text()) })
   page.on('pageerror', (e) => console.log(`[${name}] error:`, e.message))
-  await page.addInitScript((s) => { window.SETTINGS_VIEW = s }, settingsView)
+  await page.addInitScript(([s, v]) => { window.SETTINGS_VIEW = s; window.PROTOCOL_VERSION = v }, [settingsView, PROTOCOL_VERSION])
   await page.goto(`${harness}?scene=${name}`)
   await page.waitForFunction(() => window.__rendered === true, null, { timeout: 10000 })
   await page.waitForTimeout(200)

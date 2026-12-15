@@ -96,6 +96,9 @@ export interface ReadRequest {
   /** Set for a read outside the workspace: the folder "Always for this
    *  folder" would add to the extra read roots. */
   outsideFolder?: string
+  /** The folder above it, offered too ("Always for C:\github-projects"):
+   *  every sibling repository at once. */
+  widerFolder?: string
 }
 
 export interface ToolResult {

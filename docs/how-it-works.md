@@ -326,7 +326,10 @@ output-channel line name the rule that let it run. Credentials in URLs are
 masked in what the model reads.
 
 The read tools can read outside the workspace after asking: **Allow this
-time**, **Always for this folder** (kept in `extraReadRoots`), or **Deny**.
+time**, **Always for** the repository it is in (the outermost folder with
+`.git`, not the nearest `package.json`), **Always for** the folder above that
+(every sibling repository at once), or **Deny**; kept in `extraReadRoots`,
+where a folder allowed drops the ones inside it.
 Never writing there, and never the home folder itself, the folders above it,
 `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.docker` or the system
 folders.

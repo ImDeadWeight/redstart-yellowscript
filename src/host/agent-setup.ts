@@ -15,7 +15,7 @@ import type { AgentSetup } from '../agent/compose.ts'
 import { DEFAULT_MAX_ITERATIONS } from '../agent/loop.ts'
 import type { ConnectionManager } from '../connection.ts'
 import { nodeCommandContext } from '../tools/command-context.ts'
-import { usableReadRoots } from '../tools/read-scope.ts'
+import { usableReadRoots, withReadRoot } from '../tools/read-scope.ts'
 import { type CommandContext } from '../tools/safe-commands.ts'
 import { decideCommand } from '../tools/command-rules.ts'
 import type { PendingCommand } from '../tools/types.ts'
@@ -39,8 +39,9 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
   const { tasks, tooling } = deps
 
   /** "Always for this folder", from a read tool or a read-only command. */
+  // The folders inside it are dropped: they are covered now.
   const allowReadRoot = async (folder: string) => {
-    await config().update('extraReadRoots', [...new Set([...extraReadRoots(), folder])], vscode.ConfigurationTarget.Workspace)
+    await config().update('extraReadRoots', withReadRoot(extraReadRoots(), folder), vscode.ConfigurationTarget.Workspace)
   }
 
   /** What the command classifier needs to know about this workspace and run. */

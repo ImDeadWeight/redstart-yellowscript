@@ -22,6 +22,7 @@ import { describeKillTargets, startInBackground, type BackgroundProcesses } from
 import { alwaysLabel, decisionFor, ruleLabel, type CommandDecision } from '../tools/command-rules.ts'
 import { formatCommandRun, runFailed, stripAnsi } from '../tools/command-run.ts'
 import { endsProcesses } from '../tools/safe-commands.ts'
+import { widerReadRoot } from '../tools/read-scope.ts'
 import type { PendingCommand } from '../tools/types.ts'
 import type { CommandOutcome } from '../agent/loop.ts'
 import type { AskApproval } from '../chat/approvals.ts'
@@ -72,6 +73,9 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
     if (decision.kind === 'ask') {
       const readRoots = decision.readRoots ?? []
       const always = alwaysLabel(decision.offer, readRoots)
+      // A line that only reads outside the workspace may allow the folder
+      // above too (every sibling repository), not only its own.
+      const wider = decision.offer.length === 0 && readRoots.length === 1 ? widerReadRoot(readRoots[0]!) : null
       const script = pending.script
       const where = decision.neverAlways ? `in ${pending.label}. Asked every time: ${decision.neverAlways}.` : `in ${pending.label}`
       const choice = await deps.ask({
@@ -86,10 +90,12 @@ export function makeCommandGate(deps: CommandGateDeps): (pending: PendingCommand
         options: [
           { id: 'run', label: pending.background ? 'Start' : 'Run', kind: 'allow' },
           ...(always ? [{ id: 'always', label: always, kind: 'always' as const }] : []),
+          ...(wider ? [{ id: 'always-wider', label: `Always allow reading ${wider}`, kind: 'always' as const }] : []),
           { id: 'deny', label: 'Deny', kind: 'deny' },
         ],
       })
       if (choice === 'deny') return null
+      if (choice === 'always-wider' && wider) await deps.allowReadRoot(wider)
       if (choice === 'always' && always) {
         if (decision.offer.length) await allowCommands(decision.offer)
         for (const folder of readRoots) await deps.allowReadRoot(folder)

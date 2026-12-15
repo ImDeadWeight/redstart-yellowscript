@@ -51,7 +51,7 @@ export const runScriptTool: Tool = {
     name: assertWorkspaceToolName('ys_run_script'),
     description:
       'Run a short Python or Node script in the workspace, e.g. to parse JSON or call a local server. ' +
-      'The code goes in as written, with no shell quoting. Asks first.',
+      'The code goes in as written, with no shell quoting. Node runs unasked in a sandbox (read files or fetch, not both; no writes).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -103,8 +103,8 @@ export const runScriptTool: Tool = {
 
     const lines = code.split('\n').length
     return toolOk(
-      `Proposed ${lang} script (${lines} line${lines === 1 ? '' : 's'}, awaits your approval), run as \`${command}\` in ${label}. ` +
-        'It will NOT run until you approve it.',
+      `Proposed ${lang} script (${lines} line${lines === 1 ? '' : 's'}), run as \`${command}\` in ${label}. ` +
+        (lang === 'node' ? 'It runs in the sandbox, or asks for your approval if it needs more.' : 'It will NOT run until you approve it.'),
       `ys_run_script — ${lang}, ${lines} line${lines === 1 ? '' : 's'} (pending approval)`,
       false,
       undefined,

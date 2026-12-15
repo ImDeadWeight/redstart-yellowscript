@@ -205,6 +205,11 @@
           },
           "markdownDescription": "Folders outside the workspace that the read tools and read-only commands may read (never write). Added by **Always for this folder** when the model asks to read outside the workspace."
         },
+        "redstartYellowscript.scripts.sandbox": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run a Node script from `ys_run_script` without asking, under Node's permission model: no writes, no programs, none of your environment variables, and either reading the workspace (and the folders in `extraReadRoots`) with the network off, or the network with no files. A script that needs more, or names a secrets file, asks as before. Python scripts always ask."
+        },
         "redstartYellowscript.commands.nonInteractive": {
           "type": "boolean",
           "default": true,

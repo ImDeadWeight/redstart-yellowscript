@@ -103,6 +103,10 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetup {
           conversationId,
           nonInteractive: () => config().get<boolean>('commands.nonInteractive') !== false,
           allowReadRoot,
+          scriptSandbox: {
+            enabled: () => config().get<boolean>('scripts.sandbox') !== false,
+            readRoots: () => [...workspaceRoots(), ...usableReadRoots(extraReadRoots())],
+          },
         }),
     },
     diagnosticsAfterWrite,

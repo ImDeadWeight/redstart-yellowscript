@@ -89,6 +89,18 @@ describe('fitMessages', () => {
     assert.ok(report.stubbed > 0)
   })
 
+  test("drops an earlier turn's replayed thinking first, and keeps its answer", () => {
+    const messages: BudgetMessage[] = [
+      { role: 'user', content: 'fix the bar' },
+      { role: 'assistant', content: 'Done: the bar is gone.', reasoning_content: 'thinking '.repeat(2_000) },
+      ...run(10),
+    ]
+    fitMessages(messages, limits, true)
+
+    assert.equal(messages[1]!.reasoning_content, undefined)
+    assert.equal(messages[1]!.content, 'Done: the bar is gone.')
+  })
+
   test('shrinks old write calls but replaces the call objects instead of editing them', () => {
     const file = 'const a = 1\n'.repeat(3_000)
     const call = { id: 'w', type: 'function', function: { name: 'ys_write_file', arguments: JSON.stringify({ path: 'a.ts', content: file }) } }

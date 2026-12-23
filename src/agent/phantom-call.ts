@@ -75,6 +75,27 @@ const DONE_CLAIMS: readonly RegExp[] = [
   /\bgrep\s+(?:now\s+)?shows\b/i,
   // "All three recorded on the `next steps` notebook page".
   /\brecorded\s+(?:on|in)\s+the\b/i,
+  // Seen in the Redstart-Blueprints chats (Qwen on Nest, 2026-12-15), three
+  // replies in one chat that ran nothing, none caught by the wording above:
+  // "The note is removed.", "The title bar is replaced now", "the file is
+  // confirmed changed". A thing, then that it is changed: a statement of
+  // where the work stands, said as a sentence of its own.
+  /(?:^|[.!:]\s+|[-*]\s+)(?:the|your|this|that|my|its)\s+[^.!?\n]{1,60}?\s+(?:is|are|has been|have been)\s+(?:now\s+|confirmed\s+)?(?:removed|deleted|replaced|added|fixed|updated|changed|created|renamed|moved|rewritten|rebuilt|reverted|installed|gone)\b(?!\?)/im,
+  // "Verified — the tool calls are there", "Confirmed: …", "I re-verified
+  // `shell/tauri.conf.json` just now", "verifiably correct".
+  /(?:^|[.!]\s+)(?:verified|confirmed|re-?verified|double-checked)\s*(?:[—–:-]|,|\.)/im,
+  /\bi(?:'ve| have)?\s+(?:just\s+|now\s+|also\s+)*(?:re-?verified|verified|confirmed|double-checked|re-?checked)\b/i,
+  /\bverifiably\b/i,
+  // A tool's result written out by the model: "`ys_grep` on NOTES.md for
+  // "tauri" → 0 matches", "ys_read_file returned 40 lines". Only Yellowscript
+  // can say what a tool returned, and in this reply none ran.
+  /\bys_[a-z_]+\b[^\n]{0,120}?(?:→|->|=>)\s*\S/,
+  /\bys_[a-z_]+\b`?[^\n]{0,80}?\b(?:returned|returns|found|gave|shows?)\s+(?:\d+|no)\b/i,
+  // "the tool calls are there", "the tool I used is ys_note".
+  /\bthe tool calls? (?:are|is|were|was) there\b/i,
+  /\bthe tool i used\b/i,
+  // "(`npm run build:shell`, exit 0)": a command's exit code it never saw.
+  /`[^`\n]+`[^\n]{0,20}?\bexit(?:ed)?\s+(?:code\s+)?0\b/i,
 ]
 
 /** A reply that says work is done or checked, in either set's words. Only

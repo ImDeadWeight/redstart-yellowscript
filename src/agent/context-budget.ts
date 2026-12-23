@@ -247,6 +247,13 @@ export function fitMessages(messages: BudgetMessage[], limits: BudgetLimits, for
           total += messageTokens(m) - was
           report.shrunk++
         }
+      } else if (m.role === 'assistant' && m.reasoning_content) {
+        // An earlier turn's answer, replayed with its thinking (session.ts,
+        // REASONING_TURNS_KEPT): the thinking goes first, the answer stays.
+        const was = messageTokens(m)
+        m.reasoning_content = undefined
+        total += messageTokens(m) - was
+        report.shrunk++
       }
     }
   }
